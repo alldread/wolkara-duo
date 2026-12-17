@@ -141,19 +141,22 @@
     }
     return row;
 }
-- (NSString *)cdn:(NSString *)product region:(NSString *)region error:(NSError **)error {
+- (NSArray<NSString *> *)cdnServers:(NSString *)product region:(NSString *)region error:(NSError **)error {
     NSDictionary *row=[self rowAt:[self endpoint:product region:region name:@"cdns"] field:@"Name" value:region error:error];
     if (!row) return nil;
     if (![row[@"Path"] isEqualToString:@"tpr/wow"]) {
         if (error) *error=TKWoWError(@"Unsupported CDN path."); return nil;
     }
-    for (NSString *server in [row[@"Servers"] componentsSeparatedByString:@" "]) {
+    NSMutableArray *servers=[NSMutableArray new];
+    for (NSString *server in [row[@"Servers"] componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet]) {
+        if (!server.length) continue;
         NSURL *url=[NSURL URLWithString:server];
         NSString *host=url.host.lowercaseString;
-        if ([url.scheme isEqualToString:@"https"] && !url.user && !url.password && !url.port &&
+        if ([url.scheme isEqualToString:@"https"] && !url.user && !url.password && !url.port && !url.fragment &&
             ([host hasSuffix:@".blizzard.com"] || [host hasSuffix:@".akamaihd.net"]))
-            return [NSString stringWithFormat:@"https://%@/tpr/wow",host];
+            [servers addObject:url.absoluteString];
     }
+    if (servers.count) return servers;
     if (error) *error=TKWoWError(@"No supported HTTPS CDN is advertised.");
     return nil;
 }
@@ -189,8 +192,18 @@ static NSUInteger ManifestSize(NSString *text) {
     }
     NSDictionary *version=[self versionForProduct:product region:region error:error];
     if (!version) return nil;
-    NSString *cdn=[self cdn:product region:region error:error];
-    if (!cdn) return nil;
+    return [self planForProduct:product region:region locale:locale version:version error:error];
+}
+- (NSDictionary *)planForProduct:(NSString *)product region:(NSString *)region locale:(NSString *)locale
+                       version:(NSDictionary *)version error:(NSError **)error {
+    if (!TKWoWHashValid(version[@"BuildConfig"]) || !TKWoWHashValid(version[@"CDNConfig"])) {
+        if (error) *error=TKWoWError(@"Invalid build configuration."); return nil;
+    }
+    NSArray<NSString *> *servers=[self cdnServers:product region:region error:error];
+    if (!servers) return nil;
+    // TACT consumes server URLs with their query options. The updater fetches
+    // objects from the first supported host using the separate CDN path.
+    NSString *cdn=[NSString stringWithFormat:@"https://%@/tpr/wow",[NSURL URLWithString:servers.firstObject].host.lowercaseString];
     NSData *data=[self object:version[@"BuildConfig"] kind:@"config" cdn:cdn limit:2*1024*1024 error:error];
     if (!data) return nil;
     if (![TKWoWMD5(data) isEqualToString:version[@"BuildConfig"]]) {
@@ -216,6 +229,7 @@ static NSUInteger ManifestSize(NSString *text) {
     }
     if (!selected.count) { if (error) *error=TKWoWError(@"No macOS ARM64 install files in this build."); return nil; }
     return @{@"product":product,@"region":region,@"locale":locale,@"version":version,@"cdn":cdn,
+        @"cdnServers":[servers componentsJoinedByString:@" "],
         @"config":config,@"files":selected,@"installFileBytes":@(total),@"complete":@NO};
 }
 - (NSString *)stageFile:(NSDictionary *)file plan:(NSDictionary *)plan directory:(NSString *)directory error:(NSError **)error {

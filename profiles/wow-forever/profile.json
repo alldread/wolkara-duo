@@ -1,8 +1,8 @@
 {
   "id": "wow-forever",
   "name": "World of Warcraft Forever",
-  "workingDirectory": "World of Warcraft/_classic_beta_",
-  "executable": "World of Warcraft Beta.app/Contents/MacOS/World of Warcraft",
-  "tested": "Classic beta 1.60.1, macOS arm64 client, iPad Pro M5",
-  "notes": "Copy your own installed 'World of Warcraft' folder into the app's Documents. Log in inside the game. See profiles/README.md."
+  "workingDirectory": "WoW Forever Live/_forever_",
+  "executable": "World of Warcraft.app/Contents/MacOS/World of Warcraft",
+  "tested": "Live wowf 1.60.1.71346, macOS arm64 client, iPad Pro M4",
+  "notes": "Copy your installed live Mac game folder into Documents as 'WoW Forever Live', with Data and _forever_ inside. Log in inside the game."
 }

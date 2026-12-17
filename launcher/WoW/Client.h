@@ -21,6 +21,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Fetches and verifies the build configuration and install manifest. Does not install a game.
 - (nullable NSDictionary *)planForProduct:(NSString *)product region:(NSString *)region
     locale:(NSString *)locale error:(NSError **)error;
+// Validate an already installed build against its own published manifest.
+- (nullable NSDictionary *)planForProduct:(NSString *)product region:(NSString *)region
+    locale:(NSString *)locale version:(NSDictionary *)version error:(NSError **)error;
 // Experimental extraction of one original install file to an isolated staging directory.
 // Fetches the encoding manifest (can be large), with verified archive-range fallback.
 - (nullable NSString *)stageFile:(NSDictionary *)file plan:(NSDictionary *)plan

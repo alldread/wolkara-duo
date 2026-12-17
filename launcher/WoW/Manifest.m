@@ -18,7 +18,8 @@ NSArray<NSDictionary *> *TKWoWProducts(void) {
         @{@"id":@"wow_classic_era", @"name":@"Classic Era", @"folder":@"_classic_era_"},
         @{@"id":@"wow_classic", @"name":@"Classic", @"folder":@"_classic_"},
         @{@"id":@"wow", @"name":@"Retail", @"folder":@"_retail_"},
-        @{@"id":@"wow_beta", @"name":@"Retail · Beta", @"folder":@"_beta_"}
+        @{@"id":@"wow_beta", @"name":@"Retail · Beta", @"folder":@"_beta_"},
+        @{@"id":@"wowf", @"name":@"WoW Forever", @"folder":@"_forever_"}
     ];
 }
 BOOL TKWoWHashValid(NSString *value) {

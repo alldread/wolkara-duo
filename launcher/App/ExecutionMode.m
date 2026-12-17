@@ -168,6 +168,7 @@ NSString *TKHomeDisplayPath(NSString *path, NSString *home) {
 
 TKExecutionMode TKWolkaraExecutionMode(NSArray<NSString *> *arguments, NSUserDefaults *defaults, NSString *preselected, NSString **source) {
     if (arguments.count > 1) return TKExecutionModeResolve(arguments,defaults,preselected,source);
+    if ([preselected isEqual:@"local-signing"]) return Resolved(TKExecutionModeLocalSigning,TKExecutionModeSourcePreselected,source);
     if (source) *source = @"wolkara-build";
 #if TOLKARA_INTEGRATED_AUTH
     return TKExecutionModeDeveloperService;

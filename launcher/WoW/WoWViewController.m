@@ -27,7 +27,7 @@ static UIStackView *Stack(NSArray<UIView *> *views, CGFloat spacing) {
     NSError *_error;
     NSDate *_checkedAt;
     NSUInteger _generation;
-    BOOL _busy, _updating, _updateError, _starting;
+    BOOL _busy, _updating, _updateError, _starting, _duo;
     NSString *_startupFailure;
     UILabel *_updatesLabel;
     NSString *_updatePhase;
@@ -45,6 +45,8 @@ static UIStackView *Stack(NSArray<UIView *> *views, CGFloat spacing) {
     if (!(self=[super initWithNibName:nil bundle:nil])) return nil;
     _library=library; self.title=@"";
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    _duo=[NSFileManager.defaultManager fileExistsAtPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/DuoControls"]];
+    if (_duo) [defaults registerDefaults:@{@"WoWProduct":@"wowf", @"WoWRegion":@"us", @"WoWLocale":@"enUS"}];
     _product=TKWoWProducts()[0];
     for (NSDictionary *p in TKWoWProducts()) if ([p[@"id"] isEqual:[defaults stringForKey:@"WoWProduct"]]) _product=p;
     _region=[defaults stringForKey:@"WoWRegion"]?:@"eu";
@@ -196,6 +198,10 @@ static UIStackView *Stack(NSArray<UIView *> *views, CGFloat spacing) {
     _client=[TKWoWClient new]; _busy=YES; [self render];
     TKWoWClient *client=_client; NSUInteger generation=_generation;
     NSDictionary *product=_product; NSString *region=_region, *locale=_locale;
+    // An automatic executable replacement would invalidate the local signature.
+    BOOL preserveSignedCopy=!install && _executionMode==TKExecutionModeLocalSigning &&
+        [product[@"id"] isEqual:@"wowf"] && [NSFileManager.defaultManager fileExistsAtPath:
+            [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/DuoControls"]];
     static dispatch_queue_t queue; static dispatch_once_t once;
     dispatch_once(&once,^{ queue=dispatch_queue_create("org.tolkara.wow-updates",DISPATCH_QUEUE_SERIAL); });
     dispatch_async(queue,^{
@@ -203,7 +209,19 @@ static UIStackView *Stack(NSArray<UIView *> *views, CGFloat spacing) {
         NSError *error=nil;
         NSDictionary *plan=[client planForProduct:product[@"id"] region:region locale:locale error:&error];
         TKWoWInstallation *installation=plan?TKWoWInspectInstallation(self->_library,product,plan):nil;
-        BOOL updateAttempted=plan && (install || installation.state==TKWoWInstallationOutdated) && !client.cancelled;
+        if (preserveSignedCopy && installation.state==TKWoWInstallationOutdated) {
+            NSString *dir=[self->_library workingDirectoryForApp:installation.app error:&error];
+            NSString *file=[dir.stringByDeletingLastPathComponent stringByAppendingPathComponent:@".build.info"];
+            NSData *info=file?[NSData dataWithContentsOfFile:file options:0 error:&error]:nil;
+            for (NSDictionary *row in info?TKWoWTable(info,&error):nil) {
+                if (![row[@"Product"] isEqual:product[@"id"]] || ![row[@"Active"] isEqual:@"1"]) continue;
+                NSDictionary *version=@{@"BuildConfig":row[@"Build Key"],@"CDNConfig":row[@"CDN Key"],@"VersionsName":row[@"Version"]};
+                NSDictionary *installed=[client planForProduct:product[@"id"] region:region locale:locale version:version error:&error];
+                if (installed) installation=TKWoWInspectInstallation(self->_library,product,installed);
+                break;
+            }
+        }
+        BOOL updateAttempted=plan && (install || (!preserveSignedCopy && installation.state==TKWoWInstallationOutdated)) && !client.cancelled;
         if(updateAttempted) {
             __block NSString *lastPhase=nil;
             void (^progress)(NSString *,uint64_t,uint64_t)=^(NSString *phase,uint64_t done,uint64_t total) {
@@ -294,6 +312,10 @@ static UIStackView *Stack(NSArray<UIView *> *views, CGFloat spacing) {
     self.navigationItem.rightBarButtonItem.enabled=!_updating && !_starting;
     _primaryButton.hidden=_starting || _sessionUsed;
     _updatesLabel.hidden=_starting || _sessionUsed;
+    BOOL older=_installation.installedVersion && _plan && ![_installation.installedVersion isEqual:_plan[@"version"][@"VersionsName"]];
+    _updatesLabel.text=older && _executionMode==TKExecutionModeLocalSigning?
+        @"A newer build needs a matching signed container. Battle.net may require the update.":
+        @"Updates automatically. Keep this app open while downloading.";
     _startupLabel.hidden=_starting || _sessionUsed;
     _progressBar.hidden=!_updating || !_updateTotal;
     _progressBar.progress=_updateTotal?(float)((double)_updateDone/_updateTotal):0;
@@ -354,8 +376,18 @@ static UIStackView *Stack(NSArray<UIView *> *views, CGFloat spacing) {
             action=@"Repair installation"; enabled=YES; break;
         case TKWoWInstallationReady:
             title=@"Ready to play";
-            detail=@"Your game is up to date.";
-            action=_executionMode==TKExecutionModeNone?@"Startup unavailable":@"Play"; enabled=_executionMode!=TKExecutionModeNone; break;
+            detail=older?@"Installed build verified.":@"Your game is up to date.";
+            action=_executionMode==TKExecutionModeNone?@"Startup unavailable":@"Play";
+            enabled=_executionMode!=TKExecutionModeNone;
+            if (_duo && _executionMode==TKExecutionModeDeveloperService) {
+                action=@"Connect VPN & Play";
+                enabled=[NSUserDefaults.standardUserDefaults stringForKey:@"TKEnrolledDeviceIdentifier"].length>0;
+                if (!enabled) {
+                    title=@"Pair your Duo first";
+                    detail=@"Connect your Duo to your Mac by USB for one time Wolkara pairing.";
+                }
+            }
+            break;
         }
     }
     _stateLabel.text=title; _detailLabel.text=detail;
@@ -372,7 +404,9 @@ static UIStackView *Stack(NSArray<UIView *> *views, CGFloat spacing) {
     _versionLabel.hidden=!_versionLabel.text.length;
     switch (_executionMode) {
     case TKExecutionModeDeveloperService:
-        _startupLabel.text=@"Starting can take a few minutes each time."; break;
+        _startupLabel.text=_duo?
+            @"Wolkara uses a local VPN for startup, then disconnects it. Reconnect your usual VPN afterward if needed.":
+            @"Starting can take a few minutes each time."; break;
     case TKExecutionModeLocalSigning:
         _startupLabel.text=@"Startup requires a signed container matching this version."; break;
     case TKExecutionModeExternalJIT:

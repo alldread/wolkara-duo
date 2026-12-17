@@ -28,6 +28,7 @@ static NativeCodeMemory local_quarantine;
 #import <objc/runtime.h>
 #include <dirent.h>
 #include <errno.h>
+#include <execinfo.h>
 #include <libkern/OSCacheControl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -177,11 +178,14 @@ static id log_exception(id exception) {
 // signal handler. Chain the client's handler unchanged after saving evidence.
 static int signal_log_fd=-1;
 static struct sigaction guest_signal_actions[NSIG];
-static void signal_hex(const char *label, uintptr_t value) {
+static void write_hex(int fd, const char *label, uintptr_t value) {
     char buffer[128]; size_t n=0; while(label[n] && n<96) { buffer[n]=label[n]; n++; }
     buffer[n++]='0'; buffer[n++]='x';
     for(int shift=60;shift>=0;shift-=4) buffer[n++]="0123456789abcdef"[(value>>shift)&15];
-    buffer[n++]='\n'; (void)write(signal_log_fd,buffer,n);
+    buffer[n++]='\n'; (void)write(fd,buffer,n);
+}
+static void signal_hex(const char *label, uintptr_t value) {
+    write_hex(signal_log_fd,label,value);
 }
 static void signal_text(const char *label, const char *text) {
     char buffer[256]; size_t n=0;
@@ -208,19 +212,35 @@ static void signal_where(const char *label, uintptr_t address) {
         }
     }
 }
-static void diagnostic_signal(int number,siginfo_t *info,void *context) {
+static void signal_frames(void *context,void (*where)(const char *,uintptr_t),unsigned limit) {
     ucontext_t *uc=context;
-    signal_hex("signal=",number); signal_hex("fault=",(uintptr_t)info->si_addr);
     arm_thread_state64_t state=uc->uc_mcontext->__ss;
     uintptr_t pc=arm_thread_state64_get_pc(state),fp=arm_thread_state64_get_fp(state);
-    signal_where("pc=",pc); signal_where("lr=",arm_thread_state64_get_lr(state));
-    for(unsigned i=0;i<32 && fp && !(fp&7);i++) {
+    where("pc=",pc); where("lr=",arm_thread_state64_get_lr(state));
+    for(unsigned i=0;i<limit && fp && !(fp&7);i++) {
         uintptr_t frame[2]; vm_size_t actual=0;
         if(vm_read_overwrite(mach_task_self(),fp,sizeof frame,(vm_address_t)frame,&actual)!=KERN_SUCCESS || actual!=sizeof frame) break;
         uintptr_t lr=frame[1]&0x0000ffffffffffffULL;
-        signal_where("frame=",lr);
+        where("frame=",lr);
         if(frame[0]<=fp || frame[0]-fp>8*1024*1024) break; fp=frame[0];
     }
+}
+// runNativeGame redirects stderr to native-guest.log. Avoid stdio, dladdr
+// and the normal unwinder in a fault handler. The log already has the slide.
+static void fault_address(const char *label,uintptr_t address) {
+    write_hex(STDERR_FILENO,label,address);
+}
+static void guest_fault(int number,siginfo_t *info,void *context) {
+    fault_address("[native] uncaught signal=",number);
+    fault_address("fault=",(uintptr_t)info->si_addr);
+    signal_frames(context,fault_address,12);
+    struct sigaction action={.sa_handler=SIG_DFL};
+    sigaction(number,&action,NULL);
+    raise(number);
+}
+static void diagnostic_signal(int number,siginfo_t *info,void *context) {
+    signal_hex("signal=",number); signal_hex("fault=",(uintptr_t)info->si_addr);
+    signal_frames(context,signal_where,32);
     struct sigaction action=guest_signal_actions[number];
     if(action.sa_flags&SA_SIGINFO) action.sa_sigaction(number,info,context);
     else action.sa_handler(number);
@@ -696,6 +716,7 @@ static FILE *guest_popen(const char *, const char *);
 static int guest_posix_spawn(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *,
                              char *const *, char *const *);
 static void guest_exit(int) __attribute__((noreturn));
+static void guest_immediate_exit(int) __attribute__((noreturn));
 static void guest_abort(void) __attribute__((noreturn));
 // Opt-in tracing (--trace-guest): the guest's failed file access, the
 // directories it creates and the environment variables it reads. Off by
@@ -802,7 +823,7 @@ static void *hook(const char *name) {
     HOOK("dladdr",guest_dladdr); HOOK("dlsym",guest_dlsym);
     HOOK("dlopen",guest_dlopen); HOOK("dlclose",guest_dlclose); HOOK("dlerror",guest_dlerror);
     HOOK("system",guest_system); HOOK("popen",guest_popen); HOOK("posix_spawn",guest_posix_spawn);
-    HOOK("exit",guest_exit); HOOK("abort",guest_abort);
+    HOOK("exit",guest_exit); HOOK("_exit",guest_immediate_exit); HOOK("abort",guest_abort);
     if (trace_guest || case_insensitive_files || gsv_enabled()) {
         HOOK("open",guest_open); HOOK("openat",guest_openat); HOOK("stat",guest_stat); HOOK("lstat",guest_lstat);
         HOOK("fstatat",guest_fstatat);
@@ -937,13 +958,30 @@ static void describe_caller(const void *address, char *out, size_t size) {
     if (dladdr(address,&info) && info.dli_fname) snprintf(out,size,"%s+%#lx",info.dli_sname?:info.dli_fname,(unsigned long)(at-(uintptr_t)(info.dli_sname?info.dli_saddr:info.dli_fbase)));
     else snprintf(out,size,"%p",address);
 }
+static void __attribute__((noinline)) log_exit_trace(void) {
+    void *frames[14];
+    int count=backtrace(frames,14);
+    // Skip this helper and the libc hook. Keep the direct caller above the
+    // trace even when the unwinder cannot get past the first guest frame.
+    for (int i=2;i<count;i++) {
+        char caller[512]; describe_caller(frames[i],caller,sizeof caller);
+        LOG("[native] exit frame %d native=%p %s\n",i-2,frames[i],caller);
+    }
+}
 static void guest_exit(int code) {
     char caller[512]; describe_caller(__builtin_return_address(0),caller,sizeof caller);
-    LOG("[native] exit(%d) called from %s\n",code,caller); exit(code);
+    LOG("[native] exit(%d) called from %s\n",code,caller);
+    log_exit_trace(); exit(code);
+}
+static void guest_immediate_exit(int code) {
+    char caller[512]; describe_caller(__builtin_return_address(0),caller,sizeof caller);
+    LOG("[native] _exit(%d) called from %s\n",code,caller);
+    log_exit_trace(); _exit(code);
 }
 static void guest_abort(void) {
     char caller[512]; describe_caller(__builtin_return_address(0),caller,sizeof caller);
-    LOG("[native] abort() called from %s\n",caller); abort();
+    LOG("[native] abort() called from %s\n",caller);
+    log_exit_trace(); abort();
 }
 // Each distinct line once: games probe the same missing files in loops. A
 // full table stops the logging, never the guest.
@@ -1933,6 +1971,16 @@ bool ng_initialize(const char *path, const char *frameworks, const char *library
         gm_destroy(&guest.image.memory);
         if (guest.image.initializer_count && (!inside((void *)initializer,4) || (initializer&3))) {
             LOG("[native] invalid initializer 0=%p\n",(void *)initializer); goto done;
+        }
+        if (external && [NSProcessInfo.processInfo.arguments containsObject:@"--native-startup"]) {
+            // Leave existing handlers (including --trace-guest) and ignored signals alone.
+            const int faults[]={SIGABRT,SIGSEGV,SIGBUS,SIGILL,SIGTRAP,SIGFPE,SIGSYS,SIGTERM};
+            struct sigaction action={.sa_sigaction=guest_fault,.sa_flags=SA_SIGINFO};
+            for (size_t i=0;i<sizeof faults/sizeof faults[0];i++) {
+                struct sigaction old;
+                if (!sigaction(faults[i],NULL,&old) && old.sa_handler==SIG_DFL)
+                    sigaction(faults[i],&action,NULL);
+            }
         }
         if (guest.image.initializer_count)
             LOG("[native] entering original initializer preferred=%#llx native=%p\n",(unsigned long long)(initializer-guest.slide),(void *)initializer);

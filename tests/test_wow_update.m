@@ -51,7 +51,8 @@ int main(void){@autoreleasepool{
     client.responses[[archiveKey stringByAppendingString:@".index"]]=Index(raw);
     NSData *cdnData=Text([NSString stringWithFormat:@"archives = %@\n",archiveKey]);NSString *cdn=TKWoWMD5(cdnData);client.responses[cdn]=cdnData;
     client.responses[@"versions"]=Text([NSString stringWithFormat:@"Region|BuildConfig|CDNConfig|VersionsName\neu|%@|%@|synthetic-2\n",build,cdn]);
-    client.responses[@"cdns"]=Text(@"Name|Path|Servers\neu|tpr/wow|https://level3.ssl.blizzard.com\n");
+    NSString *servers=@"https://level3.ssl.blizzard.com/?maxhosts=4 https://test.akamaihd.net/?fallback=1";
+    client.responses[@"cdns"]=Text([NSString stringWithFormat:@"Name|Path|Servers\neu|tpr/wow|%@\n",servers]);
     NSError *error=nil;NSDictionary *plan=[client planForProduct:@"wow_classic_beta" region:@"eu" locale:@"enUS" error:&error];assert(plan);
     NSString *base=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString],*root=[base stringByAppendingPathComponent:@"World of Warcraft"];
     NSFileManager *fm=NSFileManager.defaultManager;
@@ -59,7 +60,10 @@ int main(void){@autoreleasepool{
     assert([fm createDirectoryAtPath:exe.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&error]);assert([old writeToFile:exe atomically:YES]);
     NSString *settings=[root stringByAppendingPathComponent:@"_classic_beta_/WTF/Config.wtf"],*addon=[root stringByAppendingPathComponent:@"_classic_beta_/Interface/AddOns/OurFixture.txt"];
     for(NSString *path in @[settings,addon]){assert([fm createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&error]);assert([Text(@"keep me") writeToFile:path atomically:YES]);}
-    NSData *info=Text(@"Product|Active|Build Key|CDN Key|Version\nwow_classic_beta|1|11111111111111111111111111111111|22222222222222222222222222222222|synthetic-1\n");
+    // Legacy launcher metadata has only bare hosts. Preserve other products and unknown columns.
+    NSData *info=Text(@"Product|Active|Build Key|CDN Key|Version|CDN Hosts!STRING:0|Extra\n"
+        @"wow|1|aaa|bbb|other|other.example.org|keep\n"
+        @"wow_classic_beta|1|11111111111111111111111111111111|22222222222222222222222222222222|synthetic-1|old.example.org|beta\n");
     assert([info writeToFile:[root stringByAppendingPathComponent:@".build.info"] atomically:YES]);
     TKWoWCASCStore *source=[[TKWoWCASCStore alloc] initWithDirectory:[root stringByAppendingPathComponent:@"Data/data"] error:&error];assert(source);
     assert([source addData:present key:TKWoWMD5(present) error:&error]);assert([source checkpoint:&error]);source=nil;
@@ -86,6 +90,9 @@ int main(void){@autoreleasepool{
     assert([[NSData dataWithContentsOfFile:exe] isEqual:original]);assert([[NSData dataWithContentsOfFile:addon] isEqual:Text(@"keep me")]);assert([[NSData dataWithContentsOfFile:settings] isEqual:Text(@"settings edited while paused")]);
     assert(!resume.counts[TKWoWMD5(asset)] && !resume.counts[TKWoWMD5(present)]);assert([resume.counts[@"range"] unsignedIntegerValue]==1);
     NSArray *rows=TKWoWTable([NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@".build.info"]],&error);assert(TKWoWBuildCurrent(rows,@"wow_classic_beta",plan[@"version"]));
+    assert(rows.count==2 && [rows[0][@"Extra"] isEqual:@"keep"] && [rows[0][@"CDN Servers"] isEqual:@""]);
+    assert([rows[1][@"Extra"] isEqual:@"beta"] && [rows[1][@"CDN Servers"] isEqual:servers]);
+    assert([rows[1][@"CDN Path"] isEqual:@"tpr/wow"] && [rows[1][@"CDN Hosts"] isEqual:@"level3.ssl.blizzard.com"]);
     source=[[TKWoWCASCStore alloc] initWithDirectory:[root stringByAppendingPathComponent:@"Data/data"] error:&error];assert(source);assert([[source readKey:TKWoWMD5(asset) size:asset.length] isEqual:asset]);assert([[source readKey:TKWoWMD5(present) size:present.length] isEqual:present]);source=nil;
     // A new transaction clones the prior receipts and reads no unchanged CASC
     // payload, while still validating metadata and the original loose file.
@@ -95,10 +102,21 @@ int main(void){@autoreleasepool{
         (void)done;(void)total;if([phase isEqual:@"reuse"])reused=YES;
     } error:&error];
     if(!result)fprintf(stderr,"Warm update: %s\n",error.localizedDescription.UTF8String);assert(result && reused);
+    rows=TKWoWTable([NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@".build.info"]],&error);
+    assert(rows.count==2 && [rows[1][@"CDN Servers"] isEqual:servers]);
     assert(warm.verificationBytesRead==0 && warm.verificationBytesReused>=asset.length+present.length);
+    // Verify and repair must also migrate a hosts-only install at the current version.
+    NSString *infoPath=[root stringByAppendingPathComponent:@".build.info"];
+    NSString *legacy=[NSString stringWithFormat:@"Product|Active|Build Key|CDN Key|Version|CDN Path!STRING:0|CDN Hosts!STRING:0\n"
+        @"wow_classic_beta|1|%@|%@|synthetic-2|tpr/wow|level3.ssl.blizzard.com\n",build,cdn];
+    assert([Text(legacy) writeToFile:infoPath atomically:YES]);
     warm.fullVerification=YES;
     result=[warm updatePlan:plan root:root progress:^(NSString *phase,uint64_t done,uint64_t total){(void)phase;(void)done;(void)total;} error:&error];
     assert(result && warm.verificationBytesRead>0 && warm.verificationBytesReused==0);
+    NSString *repaired=[NSString stringWithContentsOfFile:infoPath encoding:NSUTF8StringEncoding error:&error];
+    assert([repaired containsString:@"|CDN Servers!STRING:0\n"]);
+    rows=TKWoWTable(Text(repaired),&error);
+    assert(TKWoWBuildCurrent(rows,@"wow_classic_beta",plan[@"version"]) && [rows[0][@"CDN Servers"] isEqual:servers]);
     // A published patch adds one object: unchanged payload is not reread and
     // exactly that new object is fetched, across another atomic clone/swap.
     NSData *patchAsset=Wrap(Text(@"our next patch asset"));resume.responses[TKWoWMD5(patchAsset)]=patchAsset;
@@ -189,6 +207,10 @@ int main(void){@autoreleasepool{
     resume.changed=NO;error=nil;
     result=[[[TKWoWUpdater alloc] initWithClient:resume] updatePlan:plan root:freshRoot progress:^(NSString *phase,uint64_t done,uint64_t total){(void)phase;(void)done;(void)total;} error:&error];
     if(!result)fprintf(stderr,"Fresh install: %s\n",error.localizedDescription.UTF8String);assert(result);
+    NSData *freshInfo=[NSData dataWithContentsOfFile:[freshRoot stringByAppendingPathComponent:@".build.info"]];
+    assert([[[NSString alloc] initWithData:freshInfo encoding:NSUTF8StringEncoding] containsString:@"CDN Servers!STRING:0"]);
+    rows=TKWoWTable(freshInfo,&error);
+    assert(rows.count==1 && [rows[0][@"CDN Servers"] isEqual:servers]);
     NSString *freshConfig=[NSString stringWithContentsOfFile:[freshRoot stringByAppendingPathComponent:@"_classic_beta_/WTF/Config.wtf"] encoding:NSUTF8StringEncoding error:&error];
     assert([freshConfig containsString:@"SET portal \"test\""] && [freshConfig containsString:@"SET textLocale \"enUS\""]);
     // Reject oversized local metadata before cloning or allocating its contents.

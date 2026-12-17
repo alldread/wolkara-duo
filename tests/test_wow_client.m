@@ -49,10 +49,12 @@ int main(void) {
         NSString *build=TKWoWMD5(Text(config)), *cdn=TKWoWMD5(Text(@"cdn")); client.responses[build]=Text(config);
         NSString *versions=[NSString stringWithFormat:@"Region|BuildConfig|CDNConfig|VersionsName\neu|%@|%@|synthetic-1\n",build,cdn];
         client.responses[@"versions"]=Text(versions);
-        client.responses[@"cdns"]=Text(@"Name|Path|Servers\neu|tpr/wow|https://level3.ssl.blizzard.com/?fallback=1\n");
+        client.responses[@"cdns"]=Text(@"Name|Path|Servers\neu|tpr/wow|http://level3.blizzard.com/ https://other.example.org/ https://level3.ssl.blizzard.com/?maxhosts=4  https://test.akamaihd.net/?fallback=1&strict=1\n");
         NSError *error=nil;
         NSDictionary *plan=[client planForProduct:@"wow_classic_beta" region:@"eu" locale:@"enUS" error:&error];
         assert(plan && !error && [plan[@"files"] count]==1 && ![plan[@"complete"] boolValue]);
+        assert([plan[@"cdn"] isEqual:@"https://level3.ssl.blizzard.com/tpr/wow"]);
+        assert([plan[@"cdnServers"] isEqual:@"https://level3.ssl.blizzard.com/?maxhosts=4 https://test.akamaihd.net/?fallback=1&strict=1"]);
         NSDictionary *file=plan[@"files"][0];
         NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         NSString *path=[client stageFile:file plan:plan directory:directory error:&error];

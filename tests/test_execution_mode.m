@@ -60,6 +60,8 @@ int main(void) {
         assert(TKExecutionModeLoad(defaults)==TKExecutionModeNone);
         NSString *wowSource=nil;
         TKExecutionMode wowMode=TKWolkaraExecutionMode(@[@"Wolkara"],defaults,@"local-signing",&wowSource);
+        assert(wowMode==TKExecutionModeLocalSigning && [wowSource isEqual:TKExecutionModeSourcePreselected]);
+        wowMode=TKWolkaraExecutionMode(@[@"Wolkara"],defaults,nil,&wowSource);
         assert([wowSource isEqual:@"wolkara-build"]);
 #if TOLKARA_INTEGRATED_AUTH
         assert(wowMode==TKExecutionModeDeveloperService);
