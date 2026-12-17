@@ -165,7 +165,9 @@ static void TKWaitForStoppedRoute(NETunnelProviderManager *manager,CFTimeInterva
         configuration.excludeLocalNetworks=NO;
         configuration.disconnectOnSleep=YES;
         self.manager.protocolConfiguration=configuration;
-        self.manager.localizedDescription=@"Tolkara local development route";
+        self.manager.localizedDescription=[NSFileManager.defaultManager fileExistsAtPath:
+            [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/DuoControls"]]?
+            @"Wolkara Startup":@"Tolkara local development route";
         self.manager.enabled=YES;
         self.manager.onDemandEnabled=NO;
         [self.manager saveToPreferencesWithCompletionHandler:^(NSError *saveError) {

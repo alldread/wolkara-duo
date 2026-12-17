@@ -3,6 +3,15 @@
 #import "TouchControls.h"
 #import "TouchGamepad.h"
 #include <assert.h>
+#import "DuoControls.h"
+// Send points through the actual UIControl callbacks. A private helper
+// could pass even if the stick failed to override UIKit's selectors.
+@interface AKTestPoint : NSObject
+@property(nonatomic) CGPoint point;
+@end
+@implementation AKTestPoint
+- (CGPoint)locationInView:(UIView *)view { return _point; }
+@end
 
 @interface AKInputFixtureView : NSView
 @property CATextLayer *heading, *instructions, *result;
@@ -109,6 +118,131 @@ static void AKFixtureInputSource(void *context) {
 @property NSTimer *pump;
 @end
 @implementation AKInputFixtureScene
+- (void)checkDuo {
+    [self.pump invalidate];
+    UIView *host=[self.guest valueForKey:@"_host"];
+    AKDuoSurface *root=(AKDuoSurface *)host.superview;
+    assert([root isKindOfClass:AKDuoSurface.class]);
+    CGRect bounds=CGRectMake(0,0,669,951), fold=CGRectMake(0,456,669,39);
+    root.bounds=bounds;
+    [root layoutAroundFold:fold];
+    assert(host.frame.size.height==456 && self.guest.frame.size.height==456);
+    NSArray *keys=@[@"1",@"2",@"3",@"4",@"5",@"S1",@"S2",@"S3",@"S4",@"S5",@"Q",@"E",@"R",@"F",
+                    @"target",@"jump",@"esc",@"bags",@"character",@"map",@"interact",@"zoomIn",@"zoomOut"];
+    int codes[]={18,19,20,21,23,18,19,20,21,23,12,14,15,3,48,49,53,11,8,46,4,109,103};
+    NSEvent *(^readEvent)(void)=^NSEvent *{
+        return [NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES];
+    };
+    while (readEvent()) {}
+    for (NSUInteger i=0;i<keys.count;i++) {
+        UIButton *button=(UIButton *)AKFindInputView(root,[@"duo." stringByAppendingString:keys[i]]);
+        assert(button && !button.hidden && button.bounds.size.width>=44);
+        CGPoint center=[button convertPoint:CGPointMake(CGRectGetMidX(button.bounds),CGRectGetMidY(button.bounds)) toView:root];
+        if ([root hitTest:center withEvent:nil]!=button) NSLog(@"Missed %@, hit %@",keys[i],[root hitTest:center withEvent:nil]);
+        assert([root hitTest:center withEvent:nil]==button && center.y>495 && center.y<951);
+        [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+        NSEvent *down=readEvent(), *up=readEvent();
+        assert(down && up);
+        if (i==20) {
+            assert(down.type==NSEventTypeOtherMouseDown && up.type==NSEventTypeOtherMouseUp && down.buttonNumber==4 && up.buttonNumber==4);
+        } else {
+            assert(down.type==NSEventTypeKeyDown && up.type==NSEventTypeKeyUp);
+            assert(down.keyCode==codes[i] && up.keyCode==codes[i]);
+            assert(!!(down.modifierFlags&NSEventModifierFlagShift)==(i>=5 && i<10));
+        }
+    }
+    UIControl *left=(id)AKFindInputView(root,@"duo.move"), *right=(id)AKFindInputView(root,@"duo.turn");
+    UITouch *(^point)(UIControl *, CGFloat, CGFloat)=^UITouch *(UIControl *stick, CGFloat x, CGFloat y) {
+        CGFloat r=CGRectGetMidX(stick.bounds);
+        AKTestPoint *touch=[AKTestPoint new];
+        touch.point=CGPointMake(r+x*r*.60,r+y*r*.60);
+        return (id)touch;
+    };
+    for (UIControl *stick in @[left,right]) {
+        CGPoint center=[stick.superview convertPoint:stick.center toView:root];
+        assert([root hitTest:center withEvent:nil]==stick);
+        assert([stick beginTrackingWithTouch:point(stick,0,0) withEvent:nil]);
+    }
+    assert([left continueTrackingWithTouch:point(left,0,-1) withEvent:nil]);
+    assert([right continueTrackingWithTouch:point(right,1,0) withEvent:nil]);
+    [left layoutIfNeeded]; [right layoutIfNeeded];
+    assert(left.subviews.firstObject.center.y<CGRectGetMidY(left.bounds));
+    assert(right.subviews.firstObject.center.x>CGRectGetMidX(right.bounds));
+    [left continueTrackingWithTouch:point(left,0,-.8) withEvent:nil];
+    [left continueTrackingWithTouch:point(left,0,.8) withEvent:nil];
+    [right continueTrackingWithTouch:point(right,-.7,0) withEvent:nil];
+    [root layoutAroundFold:CGRectNull];
+    int expected[]={13,2,13,1,2,0,1,0};
+    BOOL downs[]={YES,YES,NO,YES,NO,YES,NO,NO};
+    for (int i=0;i<8;i++) {
+        NSEvent *e=readEvent();
+        assert(e && e.keyCode==expected[i] && e.type==(downs[i]?NSEventTypeKeyDown:NSEventTypeKeyUp));
+    }
+    assert(CGRectEqualToRect(host.frame,bounds));
+    assert(!readEvent());
+    [root layoutAroundFold:CGRectMake(326,0,17,951)];
+    assert(CGRectEqualToRect(host.frame,bounds));
+    [root layoutAroundFold:fold];
+    [left beginTrackingWithTouch:point(left,0,-.1) withEvent:nil]; assert(!readEvent());
+    [left continueTrackingWithTouch:point(left,0,-1) withEvent:nil]; assert(readEvent().type==NSEventTypeKeyDown);
+    UIView *decoration=[UIView new];
+    [left.superview addSubview:decoration];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    assert(readEvent().type==NSEventTypeKeyUp);
+    [decoration removeFromSuperview];
+    [right beginTrackingWithTouch:point(right,0,-1) withEvent:nil];
+    assert(readEvent().type==NSEventTypeRightMouseDown);
+    [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.07]];
+    NSEvent *drag=readEvent();
+    assert(drag.type==NSEventTypeRightMouseDragged && drag.deltaY<0);
+    [right endTrackingWithTouch:nil withEvent:nil];
+    NSEvent *end=readEvent();
+    while (end.type==NSEventTypeRightMouseDragged) end=readEvent();
+    assert(end.type==NSEventTypeRightMouseUp && !readEvent());
+    [right beginTrackingWithTouch:point(right,0,1) withEvent:nil];
+    assert(readEvent().type==NSEventTypeRightMouseDown);
+    [root releaseInputs];
+    assert(readEvent().type==NSEventTypeRightMouseUp && !readEvent());
+    // The cover uses the same fishing actions and can return to the game.
+    root.bounds=CGRectMake(0,0,669,456);
+    [root layoutAroundFold:CGRectNull];
+    UISegmentedControl *modes=(id)AKFindInputView(root,@"duo.modes");
+    assert(modes && modes.selectedSegmentIndex==1);
+    [modes.superview layoutIfNeeded];
+    for (NSString *name in @[@"duo.cast",@"duo.hook"]) {
+        UIButton *b=(id)AKFindInputView(root,name);
+        CGPoint p=[b.superview convertPoint:b.center toView:root];
+        assert(b && [root hitTest:p withEvent:nil]==b);
+        [b sendActionsForControlEvents:UIControlEventTouchUpInside];
+        NSEvent *down=readEvent(), *up=readEvent();
+        assert(down && up);
+        if ([name isEqual:@"duo.cast"])
+            assert(down.keyCode==101 && down.type==NSEventTypeKeyDown && up.type==NSEventTypeKeyUp);
+        else
+            assert(down.buttonNumber==4 && down.type==NSEventTypeOtherMouseDown && up.type==NSEventTypeOtherMouseUp);
+    }
+    modes.selectedSegmentIndex=0;
+    [modes sendActionsForControlEvents:UIControlEventValueChanged];
+    assert(modes.superview.hidden && !AKFindInputView(root,@"duo.cover").hidden);
+    root.bounds=bounds;
+    [root layoutAroundFold:fold];
+    assert(!left.superview.hidden && AKFindInputView(root,@"duo.cover").hidden);
+    [(UIButton *)AKFindInputView(root,@"duo.choose") sendActionsForControlEvents:UIControlEventTouchUpInside];
+    UISegmentedControl *picker=(id)AKFindInputView(root,@"duo.picker");
+    assert(!picker.hidden && AKFindInputView(root,@"duo.map").hidden);
+    picker.selectedSegmentIndex=2;
+    [picker sendActionsForControlEvents:UIControlEventValueChanged];
+    assert(left.superview.hidden && CGRectGetMinY(modes.superview.frame)==495);
+    UIButton *expand=(id)AKFindInputView(root,@"duo.expand");
+    [expand sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(CGRectEqualToRect(modes.superview.frame,bounds));
+    [expand sendActionsForControlEvents:UIControlEventTouchUpInside];
+    assert(CGRectGetMinY(modes.superview.frame)==495);
+    [root layoutAroundFold:CGRectNull];
+    assert(modes.superview.hidden && CGRectEqualToRect(host.frame,bounds));
+    NSLog(@"DUO_PASS: fishing, cover, auction expansion, camera drag, zoom, UIKit stick callbacks, fold, flat, book, actions, mouse five, simultaneous sticks, reversal and cancellation");
+    exit(0);
+}
 - (void)checkTrackingUIProgress {
     UIView *host = [self.guest valueForKey:@"_host"];
     AKTouchControls *controls = [host valueForKey:@"_touchControls"];
@@ -199,6 +333,9 @@ static void AKFixtureInputSource(void *context) {
 }
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     (void)session; (void)options;
+    BOOL duo=[NSProcessInfo.processInfo.arguments containsObject:@"--duo-test"];
+    if (duo) [NSFileManager.defaultManager createDirectoryAtPath:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/DuoControls"]
+                                    withIntermediateDirectories:YES attributes:nil error:nil];
     [NSApplication sharedApplication];
     self.guest = [[NSWindow alloc] initWithContentRect:((UIWindowScene *)scene).screen.bounds styleMask:0 backing:2 defer:NO];
     self.guest.contentView = [[AKInputFixtureView alloc] initWithFrame:self.guest.frame];
@@ -210,6 +347,10 @@ static void AKFixtureInputSource(void *context) {
         NSEvent *event;
         while ((event = [NSApp nextEventMatchingMask:UINT64_MAX untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES])) [NSApp sendEvent:event];
     }];
+    if (duo) {
+        [self performSelector:@selector(checkDuo) withObject:nil afterDelay:1];
+        return;
+    }
     BOOL selfTest = [NSProcessInfo.processInfo.arguments containsObject:@"--self-test"];
     BOOL nativeReference = [NSProcessInfo.processInfo.arguments containsObject:@"--native-keyboard-reference"];
     if (selfTest) {

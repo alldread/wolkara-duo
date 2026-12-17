@@ -1,0 +1,4 @@
+## Interface: 16001
+## Title: Paladin Duo
+## Notes: Session bindings for the Duo touch panel.
+PaladinDuo.lua

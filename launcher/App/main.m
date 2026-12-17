@@ -294,7 +294,17 @@ static BOOL PreparedFromOutside(void) { return hd_may_run_unsigned_code() || ng_
     [self.navigation setNavigationBarHidden:YES animated:NO];
     [self.navigation pushViewController:controller animated:YES];
 }
+#if TOLKARA_INTEGRATED_AUTH
+- (void)releaseDuoVPN {
+    if (self.executionMode==TKExecutionModeDeveloperService &&
+        [NSFileManager.defaultManager fileExistsAtPath:TKDocumentsPath(@"DuoControls")])
+        [self.localAuthorization stopLocalRoute];
+}
+#endif
 - (void)showStartStopped {
+#if TOLKARA_INTEGRATED_AUTH
+    [self releaseDuoVPN];
+#endif
     [self.launchProgress stop];
     [self stopStartupActivity];
     self.diagnosticsButton.hidden=NO;
@@ -714,6 +724,9 @@ static BOOL PreparedFromOutside(void) { return hd_may_run_unsigned_code() || ng_
     [self.status.superview layoutIfNeeded];
 }
 - (void)arenaDidPrepare:(NSNotification *)notification {
+    // Keep the local route until preparation and detach have succeeded.
+    if ([notification.userInfo[@"prepared"] boolValue] && self.localAuthorization.localSessionReady)
+        [self releaseDuoVPN];
     if ([notification.userInfo[@"prepared"] boolValue] && self.launchingApp)
         self.status.text=@"Preparation complete. Loading the game…";
     else [self.launchProgress stop];

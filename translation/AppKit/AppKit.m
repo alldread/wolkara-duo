@@ -3,6 +3,7 @@
 #import "Images.h"
 #import "TextInput.h"
 #import "TouchControls.h"
+#import "DuoControls.h"
 #import "TouchGamepad.h"
 #import <GameController/GameController.h>
 #import <objc/message.h>
@@ -242,11 +243,12 @@ NSEventModifierFlags AKModifiersReconciled(NSEventModifierFlags held, NSEventMod
     return AKHeldFlags(held);
 }
 
-@interface AKHostView : UIView <UIPointerInteractionDelegate, AKTouchControlsDelegate>
+@interface AKHostView : UIView <UIPointerInteractionDelegate, AKTouchControlsDelegate, AKDuoInput>
 @property (nonatomic, weak) NSWindow *nsWindow;
 @end
 
 @implementation AKHostView { CGPoint _last; NSEventModifierFlags _mods; BOOL _pressedRight, _pressedLeft, _pointerInside, _softwareCursor; UIImageView *_cursorView; UIPointerInteraction *_pointer; UIPointerStyle *_gamePointerStyle; unsigned _hoverUpdates, _pointerUpdates, _cursorVisibilityReasons; NSTimeInterval _pointerReportTime;
+    BOOL _duoFolded;
     AKTouchControls *_touchControls;
     AKTouchGamepad *_touchGamepad;
     BOOL _touchCursorActive, _touchCursorInitialized, _pressedMiddle;
@@ -298,9 +300,9 @@ NSEventModifierFlags AKModifiersReconciled(NSEventModifierFlags held, NSEventMod
 - (void)didMoveToWindow {
     [super didMoveToWindow]; [_touchGamepad refresh];
 }
-- (BOOL)nativeControlsActive { return _touchControls.keyboardVisible || _touchGamepad.configuring; }
-- (void)touchKeyboardVisibilityChanged:(BOOL)visible { _touchGamepad.keyboardVisible = visible; }
-- (void)touchGamepadPreferenceChanged:(BOOL)enabled { _touchGamepad.enabled = enabled; }
+- (BOOL)nativeControlsActive { return _duoFolded || _touchControls.keyboardVisible || _touchGamepad.configuring; }
+- (void)touchKeyboardVisibilityChanged:(BOOL)visible { _touchControls.hidden=_duoFolded && !visible; _touchGamepad.keyboardVisible = visible; }
+- (void)touchGamepadPreferenceChanged:(BOOL)enabled { _touchGamepad.enabled = enabled && !_duoFolded; }
 - (void)touchControlSettings { [_touchGamepad toggleSettings]; }
 - (BOOL)canBecomeFirstResponder { return YES; }
 - (void)setNsWindow:(NSWindow *)window {
@@ -406,6 +408,63 @@ NSEventModifierFlags AKModifiersReconciled(NSEventModifierFlags held, NSEventMod
 - (void)touchSpecialKey:(unsigned short)code characters:(NSString *)characters {
     [self postTextKey:code characters:characters unmodified:characters modifiers:0];
 }
+- (void)duoModeChanged:(BOOL)folded {
+    _duoFolded=folded;
+    [_touchControls cancelTouches];
+    _touchControls.hidden=folded && !_touchControls.keyboardVisible;
+    _touchGamepad.enabled=!folded && _touchControls.gamepadEnabled;
+}
+- (void)duoDirection:(NSString *)key down:(BOOL)down {
+    NSDictionary *codes=@{@"w":@13,@"s":@1,@"a":@0,@"d":@2};
+    if (!codes[key]) return;
+    NSEvent *event=[NSEvent new];
+    event.window=self.nsWindow;
+    event.type=down?NSEventTypeKeyDown:NSEventTypeKeyUp;
+    event.keyCode=[codes[key] unsignedShortValue];
+    event.characters=event.charactersIgnoringModifiers=key;
+    event.timestamp=NSProcessInfo.processInfo.systemUptime;
+    [NSApp postEvent:event atStart:NO];
+}
+- (void)duoLook:(BOOL)active {
+    [self touchButton:1 pressed:active];
+}
+- (void)duoLookBy:(CGPoint)delta {
+    if (_pressedRight) [self touchMoveBy:delta];
+}
+- (void)duoAction:(NSString *)action {
+    if ([action isEqual:@"keyboard"]) {
+        if ([self.superview isKindOfClass:AKDuoSurface.class]) [(AKDuoSurface *)self.superview releaseInputs];
+        _touchControls.hidden=NO;
+        [_touchControls toggleKeyboard];
+        return;
+    }
+    if ([action isEqual:@"interact"]) {
+        [self postMouse:NSEventTypeOtherMouseDown at:_last button:4 clicks:1];
+        [self postMouse:NSEventTypeOtherMouseUp at:_last button:4 clicks:1];
+        return;
+    }
+    if ([action hasPrefix:@"S"] && action.length==2) {
+        NSUInteger index=[[action substringFromIndex:1] integerValue];
+        if (index<1 || index>5) return;
+        const unsigned short codes[]={18,19,20,21,23};
+        [self postTextKey:codes[index-1] characters:[@"!@#$%" substringWithRange:NSMakeRange(index-1,1)]
+               unmodified:[action substringFromIndex:1] modifiers:NSEventModifierFlagShift];
+        return;
+    }
+    NSDictionary *functionKeys=@{@"cook":@97,@"smelt":@98,@"aid":@100,@"fish":@101,@"zoomIn":@109,@"zoomOut":@103};
+    if (functionKeys[action]) {
+        NSArray *names=@[@"cook",@"smelt",@"aid",@"fish",@"zoomIn",@"zoomOut"];
+        unichar character=0xf709+[names indexOfObject:action]; // F6 through F11
+        [self touchSpecialKey:[functionKeys[action] unsignedShortValue] characters:[NSString stringWithCharacters:&character length:1]];
+        return;
+    }
+    NSDictionary *keys=@{@"esc":@"\x1b",@"bags":@"b",@"character":@"c",@"map":@"m",@"book":@"p",
+        @"target":@"\t",@"jump":@" ",@"Q":@"q",@"E":@"e",@"R":@"r",@"F":@"f",
+        @"1":@"1",@"2":@"2",@"3":@"3",@"4":@"4",@"5":@"5"};
+    if ([action isEqual:@"esc"]) [self touchSpecialKey:53 characters:@"\x1b"];
+    else if ([action isEqual:@"target"]) [self touchSpecialKey:48 characters:@"\t"];
+    else if (keys[action]) [self touchInsertText:keys[action]];
+}
 - (BOOL)usesRelativeMouse { return AKMouseIsCaptured() && GCMouse.mice.count>0; }
 - (void)captureChanged:(NSNotification *)notification {
     (void)notification;
@@ -459,8 +518,8 @@ NSEventModifierFlags AKModifiersReconciled(NSEventModifierFlags held, NSEventMod
     if(t==NSEventTypeLeftMouseUp)_pressedLeft=NO;
     if(t==NSEventTypeRightMouseDown)_pressedRight=YES;
     if(t==NSEventTypeRightMouseUp)_pressedRight=NO;
-    if(t==NSEventTypeOtherMouseDown)_pressedMiddle=YES;
-    if(t==NSEventTypeOtherMouseUp)_pressedMiddle=NO;
+    if(b==2 && t==NSEventTypeOtherMouseDown)_pressedMiddle=YES;
+    if(b==2 && t==NSEventTypeOtherMouseUp)_pressedMiddle=NO;
     NSEvent *e = [NSEvent new];
     e.type = t; e.window = self.nsWindow; e.modifierFlags = _mods; e.buttonNumber = b; e.clickCount = clicks;
     e.timestamp = NSProcessInfo.processInfo.systemUptime;
@@ -608,16 +667,25 @@ static BOOL AKIsRight(UIEvent *ev) { return (ev.buttonMask & UIEventButtonMaskSe
 @end
 
 @interface AKHostViewController : UIViewController
+@property(nonatomic,strong) AKHostView *host;
 @end
 @implementation AKHostViewController
-- (void)loadView { self.view = [[AKHostView alloc] initWithFrame:UIScreen.mainScreen.bounds]; self.view.backgroundColor = UIColor.blackColor; }
+- (void)loadView {
+    _host=[[AKHostView alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    _host.backgroundColor=UIColor.blackColor;
+    NSString *folder=[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/DuoControls"];
+    if (UIDevice.currentDevice.userInterfaceIdiom==UIUserInterfaceIdiomPhone &&
+        [NSFileManager.defaultManager fileExistsAtPath:folder]) {
+        self.view=[[AKDuoSurface alloc] initWithHost:_host folder:folder];
+    } else self.view=_host;
+}
 - (BOOL)prefersStatusBarHidden { return YES; }
 // Ask UIKit to require a deliberate repeat of edge gestures while gaming.
 // This is an immersive preference, not a device-wide kiosk lock.
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 - (BOOL)prefersPointerLocked { return AKMouseIsCaptured() && GCMouse.mice.count>0; }
-- (void)viewDidAppear:(BOOL)a { [super viewDidAppear:a]; [self.view becomeFirstResponder]; }
+- (void)viewDidAppear:(BOOL)a { [super viewDidAppear:a]; [self.host becomeFirstResponder]; }
 @end
 
 #pragma mark - NSWindow
@@ -771,7 +839,7 @@ static void logLayer(CALayer *layer,unsigned depth) {
         _uiWindow = [[UIWindow alloc] initWithWindowScene:scene];
         AKHostViewController *vc = [AKHostViewController new];
         _uiWindow.rootViewController = vc;
-        _host = (AKHostView *)vc.view; _host.nsWindow = self;
+        [vc loadViewIfNeeded]; _host = vc.host; _host.nsWindow = self;
         if (_contentView) [self ak_attach];
     }
     [_uiWindow makeKeyAndVisible];
