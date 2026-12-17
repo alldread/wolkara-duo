@@ -1,4 +1,6 @@
-# Wolkara
+# Wolkara (the base project)
+
+> This is the original Wolkara README, kept as is. For what this fork adds, see the [main README](../README.md).
 
 **World of Warcraft on iPhone and iPad, built on [Tolkara](https://github.com/tolkara/tolkara).**
 
@@ -9,12 +11,12 @@ through Tolkara's compatibility layer; it is not streamed from a Mac.
 
 Tolkara's runtime and macOS API translation are the foundation of this project.
 Wolkara adds the WoW launcher, downloader/updater and mobile input interface.
-The upstream history, MIT license and [third-party notices](NOTICE.md) are retained.
+The upstream history, MIT license and [third-party notices](../NOTICE.md) are retained.
 This project is not affiliated with or endorsed by Blizzard Entertainment.
 
 ## Try it with Xcode
 
-**Start here: [Build and run Wolkara](docs/GETTING_STARTED.md).**
+**Start here: [Build and run Wolkara](GETTING_STARTED.md).**
 
 The current route needs a Mac with Xcode, XcodeGen and Python 3, your own Apple
 developer signing with the required capabilities, Developer Mode on the device,
@@ -52,12 +54,12 @@ Forever login, gameplay and the touch controls have been tested on that phone.
 Classic Era reached its cinematic and login screen. A Mac-disconnected launch,
 including after reboot, has also been reported with the existing authorization.
 The edition selector includes other WoW clients; their presence is not a
-compatibility claim. See [COMPATIBILITY.md](COMPATIBILITY.md) for dated results.
+compatibility claim. See [COMPATIBILITY.md](../COMPATIBILITY.md) for dated results.
 
 The updater has synthetic regression coverage, isolated Mac-copy tests and a
 recorded device patch installations. Xcode logs also confirm that the latest
 metadata-recovery fix completed an on-device update. A complete first download
-into an empty iPhone installation still needs end-to-end validation. Follow the [fresh-install checklist](docs/FRESH_INSTALL_TEST.md)
+into an empty iPhone installation still needs end-to-end validation. Follow the [fresh-install checklist](FRESH_INSTALL_TEST.md)
 and report the exact commit and client build you tried.
 
 ## Current limits
@@ -81,14 +83,14 @@ tools/test_emulation.sh
 
 Focused updater tests: `tools/test_wow_launcher.sh`. UIKit fixtures:
 `tools/test_wow_launcher_ui.sh` (set `SIMULATOR` to an available simulator).
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before contributing.
+Read [CONTRIBUTING.md](../CONTRIBUTING.md) before contributing.
 
-- [Launcher and updater](docs/WOW_LAUNCHER.md)
-- [Touch input](docs/TOUCH_INPUT.md)
-- [Touch controller](docs/TOUCH_CONTROLLER_PROPOSAL.md)
-- [Engine architecture](docs/ARCHITECTURE.md)
-- [Advanced Tolkara build and execution modes](docs/BUILDING.md)
-- [Distribution research and unverified routes](docs/WOLKARA_DISTRIBUTION.md)
+- [Launcher and updater](WOW_LAUNCHER.md)
+- [Touch input](TOUCH_INPUT.md)
+- [Touch controller](TOUCH_CONTROLLER_PROPOSAL.md)
+- [Engine architecture](ARCHITECTURE.md)
+- [Advanced Tolkara build and execution modes](BUILDING.md)
+- [Distribution research and unverified routes](WOLKARA_DISTRIBUTION.md)
 
 The shared engine, adapters and non-WoW test fixtures remain in this fork to
 preserve upstream compatibility and regression coverage. Public Wolkara builds
@@ -111,9 +113,9 @@ So that you can judge this yourself rather than take our word for it:
   `dlsym`, `_NSGetExecutablePath`, `CFBundleGetMainBundle`, `_tlv_bootstrap`,
   `dyld_stub_binder`, `__ulock_wait` and `sigaction` (the last only when you
   opt into crash logging). The list is in
-  [`runtime/NativeGuest.m`](runtime/NativeGuest.m).
+  [`runtime/NativeGuest.m`](../runtime/NativeGuest.m).
 - Everything else the application imports resolves to the real iPadOS framework,
-  to a translation library in [`translation/`](translation), or to a library the
+  to a translation library in [`translation/`](../translation), or to a library the
   application carries in its own bundle. An import that nothing provides
   becomes a stub that logs and returns zero: generated at build time for the
   executable of a build made for it, and made at launch in a generic build (made
@@ -147,9 +149,9 @@ The project provides no anti-cheat, license or integrity-check workarounds.
 
 ## Legal
 
-Wolkara and the upstream Tolkara code are released under the [MIT License](LICENSE).
+Wolkara and the upstream Tolkara code are released under the [MIT License](../LICENSE).
 No game files or Apple operating-system components are included. Third-party
-adaptations and reference material are credited in [NOTICE.md](NOTICE.md).
+adaptations and reference material are credited in [NOTICE.md](../NOTICE.md).
 
 Wolkara is an independent project and is not affiliated with, sponsored by or
 endorsed by Apple Inc. or Blizzard Entertainment, Inc. macOS, iPadOS, iPad,
