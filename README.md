@@ -23,7 +23,7 @@ Fold the phone and the bottom half turns into a controller.
 Wolkara already runs the real macOS WoW client on iPhone and iPad, locally, with no streaming.
 This fork adds a controller built for the moment you fold the phone.
 
-| | |
+| Feature | What you get |
 |---|---|
 | **Fold aware layout** | Open flat, you get the normal full screen game. Fold it horizontally and the game sits on the top half while the bottom half becomes a thumb controller. Book posture keeps the full view. |
 | **Two thumb arcs** | Fourteen spells on two curved arcs around two sticks, so every button sits where a thumb lands. Your own spell icons, with the keyboard labels kept (1 to 5, Q, E, R, F, Shift 1 to 5). |
