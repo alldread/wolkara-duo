@@ -2,7 +2,9 @@
 
 On a phone with a Documents/DuoControls folder, the game host uses the active UIKit division to size the game and the controller independently. An open screen keeps the usual Wolkara interface. Book posture also keeps the full view. A horizontal fold activates the controller. The short outer display defaults to Fishing. Game returns to the normal view and the fish symbol opens Bobber again.
 
-Install the private icon files as Documents/DuoControls/KEY.jpg. The names in icons.json correspond to the reference Paladin's bar, with S1 through S5 denoting the Shift keys. Images are local and static. They stay outside the repository. The app makes no icon requests during play.
+Icons: by default each button shows the icon of whatever its key casts, fetched once from Wowhead's tooltip data when the addon reports a new spell or item, then cached in Documents/DuoControls/wowhead. Hold a spell button to enter edit mode and pick a photo or a Wowhead link instead. Hand placed files named after the original key (Documents/DuoControls/KEY.jpg, with S1 through S5 for the Shift keys) still work as a fallback; icons.json lists the reference Paladin's. The layout is saved in Documents/DuoControls/layout.json.
+
+Cooldowns and the swing ring come from the addon through the controller link described in the main README. Test it with Lua 5.1 and tests/test_duo_link.lua.
 
 Copy the PaladinDuo folder into the live game's Interface/AddOns directory. It uses session overrides for Paladins only. Removing or disabling the addon restores the game's own bindings. It never saves account bindings. Each action button maps to one key or mouse click. The left and right sticks hold W or S and A or D respectively. Centering a stick releases the key. The Trades menu contains Cooking, Smelting, First Aid, Fishing and the spellbook. A profession must be learned to use it.
 

@@ -4,6 +4,7 @@
 #import "TouchGamepad.h"
 #include <assert.h>
 #import "DuoControls.h"
+#import "DuoLink.h"
 // Send points through the actual UIControl callbacks. A private helper
 // could pass even if the stick failed to override UIKit's selectors.
 @interface AKTestPoint : NSObject
@@ -127,7 +128,8 @@ static void AKFixtureInputSource(void *context) {
     root.bounds=bounds;
     [root layoutAroundFold:fold];
     assert(host.frame.size.height==456 && self.guest.frame.size.height==456);
-    NSArray *keys=@[@"1",@"2",@"3",@"4",@"5",@"S1",@"S2",@"S3",@"S4",@"S5",@"Q",@"E",@"R",@"F",
+    // Spell buttons are slots: L0 to L6 on the left arc, R0 to R6 on the right.
+    NSArray *keys=@[@"R6",@"R5",@"R4",@"R3",@"R2",@"L6",@"L5",@"L4",@"L3",@"L2",@"R1",@"R0",@"L1",@"L0",
                     @"target",@"jump",@"esc",@"bags",@"character",@"map",@"interact",@"zoomIn",@"zoomOut"];
     int codes[]={18,19,20,21,23,18,19,20,21,23,12,14,15,3,48,49,53,11,8,46,4,109,103};
     NSEvent *(^readEvent)(void)=^NSEvent *{
@@ -150,6 +152,30 @@ static void AKFixtureInputSource(void *context) {
             assert(down.keyCode==codes[i] && up.keyCode==codes[i]);
             assert(!!(down.modifierFlags&NSEventModifierFlagShift)==(i>=5 && i<10));
         }
+    }
+    // Controller link: cooldowns, the global cooldown, the swing and plain speech.
+    assert(!AKDuoLinkReceive(@"Hello from chat"));
+    UIButton *q=(UIButton *)AKFindInputView(root,@"duo.R1"), *one=(UIButton *)AKFindInputView(root,@"duo.R6");
+    assert(AKDuoLinkReceive(@"wkduo1|cd|Q:30.00:60.00"));
+    double qEnd=[[q valueForKey:@"cooldownEnd"] doubleValue], qDur=[[q valueForKey:@"cooldownDuration"] doubleValue];
+    assert(qDur==60 && qEnd-CACurrentMediaTime()>29 && qEnd-CACurrentMediaTime()<=30.01);
+    assert(AKDuoLinkReceive(@"wkduo1|gcd|1.50"));
+    assert([[one valueForKey:@"cooldownDuration"] doubleValue]==1.5 && [[q valueForKey:@"cooldownDuration"] doubleValue]==60);
+    assert(AKDuoLinkReceive(@"wkduo1|cd|Q:0.00:0.00"));
+    assert([[q valueForKey:@"cooldownDuration"] doubleValue]==0);
+    UIView *swing=nil;
+    for (UIView *v in host.superview.subviews) for (UIView *w in v.subviews) if ([NSStringFromClass(w.class) isEqual:@"AKDuoSwing"]) swing=w;
+    assert(swing && ![[swing valueForKey:@"active"] boolValue]);
+    assert(AKDuoLinkReceive(@"wkduo1|swing|on|2.60|0"));
+    assert([[swing valueForKey:@"active"] boolValue] && [[swing valueForKey:@"speed"] doubleValue]==2.6);
+    assert(AKDuoLinkReceive(@"wkduo1|swing|off"));
+    assert(![[swing valueForKey:@"active"] boolValue]);
+    // Any binding, with modifiers: Ctrl+G and F5.
+    for (NSArray *c in @[@[@"key:CTRL-G",@5,@(NSEventModifierFlagControl)],@[@"key:F5",@96,@0],@[@"key:SHIFT-=",@24,@(NSEventModifierFlagShift)]]) {
+        [(id)host duoAction:c[0]];
+        NSEvent *down=readEvent(), *up=readEvent();
+        assert(down.type==NSEventTypeKeyDown && up.type==NSEventTypeKeyUp && down.keyCode==[c[1] intValue]);
+        assert((down.modifierFlags&(NSEventModifierFlagControl|NSEventModifierFlagShift))==[c[2] unsignedIntegerValue]);
     }
     UIControl *left=(id)AKFindInputView(root,@"duo.move"), *right=(id)AKFindInputView(root,@"duo.turn");
     UITouch *(^point)(UIControl *, CGFloat, CGFloat)=^UITouch *(UIControl *stick, CGFloat x, CGFloat y) {
@@ -350,6 +376,32 @@ static void AKFixtureInputSource(void *context) {
     if (duo) {
         [self performSelector:@selector(checkDuo) withObject:nil afterDelay:1];
         return;
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--duo-demo"]) {
+        // Preview only: the messages the addon sends in a fight.
+        __block NSUInteger beat=0;
+        [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(NSTimer *timer) {
+            (void)timer;
+            if (beat==0) {
+                AKDuoLinkReceive(@"wkduo1|swing|on|2.60|0.4");
+                AKDuoLinkReceive(@"wkduo1|cd|Q:41.00:60.00|E:7.40:10.00|SHIFT-4:2.40:15.00|R:21.00:30.00");
+            }
+            if (beat%2==1) AKDuoLinkReceive(@"wkduo1|gcd|1.50");
+            beat++;
+        }];
+    }
+    BOOL edit=[NSProcessInfo.processInfo.arguments containsObject:@"--duo-edit"];
+    BOOL editor=[NSProcessInfo.processInfo.arguments containsObject:@"--duo-editor"];
+    if (edit || editor) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(2.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            UIView *slot=nil;
+            for (UIWindow *w in ((UIWindowScene *)scene).windows) slot=slot?:AKFindInputView(w,@"duo.R1");
+            UIView *root=slot;
+            while (root && ![root isKindOfClass:AKDuoSurface.class]) root=root.superview;
+            if (!root) return;
+            [root performSelector:@selector(startEditing)];
+            if (editor) [(UIButton *)slot sendActionsForControlEvents:UIControlEventTouchUpInside];
+        });
     }
     BOOL selfTest = [NSProcessInfo.processInfo.arguments containsObject:@"--self-test"];
     BOOL nativeReference = [NSProcessInfo.processInfo.arguments containsObject:@"--native-keyboard-reference"];

@@ -1,6 +1,18 @@
 #import "DuoControls.h"
 #import "DuoCompanion.h"
 #import "TouchHaptics.h"
+#import "DuoLink.h"
+#import "DuoLayout.h"
+#import "DuoEditor.h"
+
+// Motion tokens. Cooldowns and the swing are time itself, so they run linear.
+// The ready and swing glints fire many times a session: short and small.
+static const CFTimeInterval AKDuoGlint=0.28;     // ready flash and swing flash
+static const CFTimeInterval AKDuoFade=0.20;      // swing ring appearing or leaving
+static const CFTimeInterval AKDuoGCD=1.6;        // anything this short is the global cooldown
+static CAMediaTimingFunction *AKDuoEaseOut(void) {
+    return [CAMediaTimingFunction functionWithControlPoints:0.32:0.72:0:1];
+}
 
 static UIColor *Ink(unsigned rgb) {
     return [UIColor colorWithRed:(rgb>>16)/255.0 green:((rgb>>8)&255)/255.0 blue:(rgb&255)/255.0 alpha:1];
@@ -128,7 +140,10 @@ static void Crest(CGPoint center, CGFloat scale) {
 @interface AKDuoKey : UIButton
 @property(nonatomic,copy) NSString *key, *caption, *glyph;
 @property(nonatomic,strong) UIImage *icon;
-@property(nonatomic) BOOL combat, spell, silver;
+@property(nonatomic) BOOL combat, spell, silver, editing;
+@property(nonatomic,strong) AKDuoSlot *slot;
+@property(nonatomic) CFTimeInterval cooldownEnd, cooldownDuration;
+- (void)glint;
 @end
 @implementation AKDuoKey
 - (void)setHighlighted:(BOOL)highlighted {
@@ -163,6 +178,7 @@ static void Crest(CGPoint center, CGFloat scale) {
         Symbol(_glyph,CGPointMake(c.x,c.y-6),r*.63,light);
         Label(_caption,CGPointMake(c.x,c.y+r*.43),[UIFont systemFontOfSize:MAX(10,r*.29) weight:UIFontWeightSemibold],light);
     } else Label(_caption,c,[UIFont boldSystemFontOfSize:17],light);
+    if (_spell) [self drawCooldown:c radius:r-5];
     if (_spell && _icon) {
         CGFloat h=MIN(19,r*.61), w=_silver?h*1.65:h*1.18;
         UIBezierPath *badge=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(c.x-w/2,2*c.y-h-1,w,h) cornerRadius:h*.38];
@@ -173,6 +189,140 @@ static void Crest(CGPoint center, CGFloat scale) {
         [[UIColor.whiteColor colorWithAlphaComponent:.3] setFill]; [Circle(c,r) fill];
         Stroke(Circle(c,r),UIColor.whiteColor,2);
     }
+    if (_editing && _spell) {
+        CGPoint p=CGPointMake(c.x+r*.74,c.y-r*.74);
+        CGFloat pr=MAX(8,r*.25);
+        Wash(Circle(p,pr),GoldMetal(),NO);
+        Wash(Circle(p,pr-1.5),@[Ink(0x2a3d58),Ink(0x0c1626)],NO);
+        Symbol(@"pencil",p,pr*.95,Ink(0xffdfa3));
+    }
+}
+- (void)drawCooldown:(CGPoint)c radius:(CGFloat)ir {
+    CFTimeInterval left=_cooldownEnd-CACurrentMediaTime();
+    if (_cooldownDuration<=0 || left<=0) return;
+    BOOL gcd=_cooldownDuration<=AKDuoGCD;
+    CGFloat elapsed=1-MIN(1,left/_cooldownDuration);
+    CGFloat from=-M_PI_2+2*M_PI*elapsed, to=-M_PI_2+2*M_PI;
+    // The dark part shrinks clockwise from twelve, like the game's own bars.
+    UIBezierPath *wedge=[UIBezierPath bezierPath];
+    [wedge moveToPoint:c];
+    [wedge addArcWithCenter:c radius:ir startAngle:from endAngle:to clockwise:YES];
+    [wedge closePath];
+    [[UIColor colorWithRed:.02 green:.04 blue:.08 alpha:gcd?.42:.66] setFill];
+    [wedge fill];
+    if (gcd) return;
+    CGPoint tip=CGPointMake(c.x+cos(from)*ir,c.y+sin(from)*ir);
+    UIBezierPath *hand=[UIBezierPath bezierPath];
+    [hand moveToPoint:c]; [hand addLineToPoint:tip];
+    Stroke(hand,[Ink(0xffd27a) colorWithAlphaComponent:.85],1.4);
+    Halo(tip,6,Ink(0xffe7a8));
+    [Ink(0xfff4d6) setFill]; [Circle(tip,1.8) fill];
+    NSString *text=left>=60?[NSString stringWithFormat:@"%dm",(int)ceil(left/60)]:
+        left<3?[NSString stringWithFormat:@"%.1f",left]:[NSString stringWithFormat:@"%d",(int)ceil(left)];
+    UIFont *font=[UIFont monospacedDigitSystemFontOfSize:MAX(12,ir*(text.length>2?.50:.64)) weight:UIFontWeightBold];
+    UIFontDescriptor *rounded=[font.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+    if (rounded) font=[UIFont fontWithDescriptor:rounded size:font.pointSize];
+    NSShadow *shade=[NSShadow new];
+    shade.shadowColor=[UIColor colorWithWhite:0 alpha:.95]; shade.shadowBlurRadius=3; shade.shadowOffset=CGSizeZero;
+    NSDictionary *attrs=@{NSFontAttributeName:font,NSForegroundColorAttributeName:Ink(left<3?0xffd27a:0xffffff),
+                          NSStrokeColorAttributeName:[UIColor colorWithWhite:0 alpha:.85],NSStrokeWidthAttributeName:@-2,
+                          NSShadowAttributeName:shade};
+    CGSize size=[text sizeWithAttributes:attrs];
+    [text drawAtPoint:CGPointMake(c.x-size.width/2,c.y-size.height/2-ir*.08) withAttributes:attrs];
+}
+- (void)glint {
+    if (UIAccessibilityIsReduceMotionEnabled()) return;
+    CGPoint c=CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
+    CAShapeLayer *ring=[CAShapeLayer layer];
+    ring.frame=self.bounds;
+    ring.path=Circle(c,c.x-3).CGPath;
+    ring.fillColor=UIColor.clearColor.CGColor;
+    ring.strokeColor=Ink(0xffe7a8).CGColor;
+    ring.lineWidth=3;
+    ring.shadowColor=Ink(0xffd27a).CGColor; ring.shadowOpacity=1; ring.shadowRadius=6; ring.shadowOffset=CGSizeZero;
+    ring.opacity=0;
+    [self.layer addSublayer:ring];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{ [ring removeFromSuperlayer]; }];
+    CABasicAnimation *grow=[CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    grow.fromValue=@1; grow.toValue=@1.18;
+    CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue=@1; fade.toValue=@0;
+    CAAnimationGroup *group=[CAAnimationGroup animation];
+    group.animations=@[grow,fade]; group.duration=AKDuoGlint; group.timingFunction=AKDuoEaseOut();
+    [ring addAnimation:group forKey:@"glint"];
+    [CATransaction commit];
+}
+@end
+
+// The auto attack swing: a gold ring around Interact fills once per swing and
+// glints when the swing lands. Hidden while auto attack is off.
+@interface AKDuoSwing : UIView
+@property(nonatomic) BOOL active;
+@property(nonatomic) CFTimeInterval speed, start, lastHit;
+- (void)tick;
+- (void)glint;
+@end
+@implementation AKDuoSwing {
+    NSInteger _cycle;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self=[super initWithFrame:frame])) {
+        self.userInteractionEnabled=NO; self.opaque=NO; self.alpha=0;
+        self.contentMode=UIViewContentModeRedraw;
+        self.isAccessibilityElement=NO;
+    }
+    return self;
+}
+- (void)setActive:(BOOL)active {
+    if (_active==active) return;
+    _active=active; _cycle=-1;
+    [UIView animateWithDuration:AKDuoFade delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ self.alpha=active?1:0; } completion:nil];
+}
+- (void)tick {
+    if (!_active || _speed<=0) return;
+    CFTimeInterval now=CACurrentMediaTime();
+    NSInteger cycle=(NSInteger)floor((now-_start)/_speed);
+    // Without hit reports the ring keeps the weapon's rhythm and glints on each lap.
+    if (_cycle>=0 && cycle!=_cycle && now-_lastHit>_speed*1.5) [self glint];
+    _cycle=cycle;
+    [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)rect {
+    if (!_active || _speed<=0) return;
+    CGPoint c=CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
+    CGFloat r=c.x-5;
+    CGFloat p=fmod(CACurrentMediaTime()-_start,_speed)/_speed;
+    if (p<0) p+=1;
+    Stroke(Circle(c,r),[Ink(0xb6a47e) colorWithAlphaComponent:.28],2.5);
+    CGFloat from=-M_PI_2, to=-M_PI_2+2*M_PI*p;
+    UIBezierPath *arc=[UIBezierPath bezierPathWithArcCenter:c radius:r startAngle:from endAngle:to clockwise:YES];
+    arc.lineCapStyle=kCGLineCapRound;
+    Stroke(arc,Ink(0xffd27a),3);
+    CGPoint head=CGPointMake(c.x+cos(to)*r,c.y+sin(to)*r);
+    Halo(head,9,Ink(0xffe7a8));
+    [Ink(0xfff8e6) setFill]; [Circle(head,2.6) fill];
+}
+- (void)glint {
+    if (UIAccessibilityIsReduceMotionEnabled()) return;
+    CGPoint c=CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
+    CAShapeLayer *ring=[CAShapeLayer layer];
+    ring.frame=self.bounds; ring.path=Circle(c,c.x-5).CGPath;
+    ring.fillColor=UIColor.clearColor.CGColor; ring.strokeColor=Ink(0xfff1c9).CGColor; ring.lineWidth=3.5;
+    ring.shadowColor=Ink(0xffd27a).CGColor; ring.shadowOpacity=1; ring.shadowRadius=8; ring.shadowOffset=CGSizeZero;
+    ring.opacity=0;
+    [self.layer addSublayer:ring];
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{ [ring removeFromSuperlayer]; }];
+    CABasicAnimation *grow=[CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    grow.fromValue=@1; grow.toValue=@1.14;
+    CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue=@.95; fade.toValue=@0;
+    CAAnimationGroup *group=[CAAnimationGroup animation];
+    group.animations=@[grow,fade]; group.duration=AKDuoGlint; group.timingFunction=AKDuoEaseOut();
+    [ring addAnimation:group forKey:@"glint"];
+    [CATransaction commit];
 }
 @end
 
@@ -325,6 +475,14 @@ static void Crest(CGPoint center, CGFloat scale) {
     UISegmentedControl *_picker;
     AKDuoCompanion *_companion;
     NSTimer *_monitor;
+    AKDuoLayout *_layout;
+    AKDuoSwing *_swing;
+    CADisplayLink *_clock;
+    NSString *_linkMode;
+    NSMutableDictionary<NSString *,NSNumber *> *_baseCooldown;
+    BOOL _editing;
+    UILabel *_editNote;
+    UIButton *_editDone, *_editOpen;
 }
 - (AKDuoKey *)button:(NSString *)key title:(NSString *)title symbol:(NSString *)symbol {
     AKDuoKey *button=[[AKDuoKey alloc] initWithFrame:CGRectZero];
@@ -338,8 +496,162 @@ static void Crest(CGPoint center, CGFloat scale) {
     return button;
 }
 - (void)press:(AKDuoKey *)button {
+    if (_editing) {
+        if (button.spell) [self editSlot:button];
+        return;
+    }
     [_haptics buttonPressed];
-    if (!button.menu) [_host duoAction:button.key];
+    if (button.menu) return;
+    if (!button.slot) { [_host duoAction:button.key]; return; }
+    [_host duoAction:[@"key:" stringByAppendingString:button.slot.key]];
+    // Last resort when the game keeps cooldowns from the addon in combat:
+    // time them from the press, using the spell's own cooldown length.
+    if ([_linkMode isEqual:@"tap"]) {
+        CFTimeInterval now=CACurrentMediaTime();
+        double base=_baseCooldown[button.slot.key].doubleValue;
+        if (base>AKDuoGCD) [self cool:button remaining:base duration:base now:now];
+        for (AKDuoKey *other in [_left arrayByAddingObjectsFromArray:_right])
+            if (other.cooldownEnd-now<1.5) [self cool:other remaining:1.5 duration:1.5 now:now];
+    }
+}
+- (AKDuoKey *)buttonForBinding:(NSString *)key {
+    for (AKDuoKey *button in [_left arrayByAddingObjectsFromArray:_right]) if ([button.slot.key isEqual:key]) return button;
+    return nil;
+}
+- (void)cool:(AKDuoKey *)button remaining:(double)remaining duration:(double)duration now:(CFTimeInterval)now {
+    BOOL wasLong=button.cooldownEnd>now && button.cooldownDuration>AKDuoGCD;
+    if (remaining<=0 || duration<=0) {
+        button.cooldownEnd=0; button.cooldownDuration=0;
+        if (wasLong) [button glint];
+    } else {
+        button.cooldownEnd=now+remaining; button.cooldownDuration=MAX(duration,remaining);
+    }
+    [button setNeedsDisplay];
+    [self runClock];
+}
+- (void)linked:(NSNotification *)note {
+    NSString *kind=note.userInfo[@"kind"];
+    NSArray<NSString *> *fields=note.userInfo[@"fields"];
+    CFTimeInterval now=[note.userInfo[@"time"] doubleValue];
+    if ([kind isEqual:@"mode"] && fields.count) _linkMode=[fields[0] copy];
+    else if ([kind isEqual:@"cd"]) {
+        for (NSString *field in fields) {
+            NSArray *v=[field componentsSeparatedByString:@":"];
+            if (v.count<3) continue;
+            AKDuoKey *button=[self buttonForBinding:v[0]];
+            if (button) [self cool:button remaining:[v[1] doubleValue] duration:[v[2] doubleValue] now:now];
+        }
+    } else if ([kind isEqual:@"gcd"] && fields.count) {
+        double gcd=[fields[0] doubleValue];
+        for (AKDuoKey *button in [_left arrayByAddingObjectsFromArray:_right])
+            if (button.cooldownEnd-now<gcd) [self cool:button remaining:gcd duration:gcd now:now];
+    } else if ([kind isEqual:@"slot"]) {
+        BOOL changed=NO;
+        for (NSString *field in fields) {
+            NSArray<NSString *> *v=[field componentsSeparatedByString:@":"];
+            if (v.count<2) continue;
+            if (v.count>2) _baseCooldown[v[0]]=@([v[2] doubleValue]/1000);
+            AKDuoKey *button=[self buttonForBinding:v[0]];
+            AKDuoSlot *slot=button.slot;
+            NSString *action=v[1].length>1?v[1]:nil;
+            if (!slot || [slot.action isEqual:action] || (!slot.action && !action)) continue;
+            slot.action=action; slot.name=nil; changed=YES;
+            if (!action || [slot.art isEqual:@"custom"]) continue;
+            __weak AKDuoKey *weakButton=button;
+            __weak AKDuoLayout *layout=_layout;
+            [_layout fetchIconForAction:action completion:^(UIImage *icon, NSString *name) {
+                AKDuoKey *b=weakButton;
+                if (!b || ![b.slot.action isEqual:action]) return;
+                if (name) { b.slot.name=name; b.accessibilityLabel=name; [layout save]; }
+                if (icon) { b.icon=icon; [b setNeedsDisplay]; }
+            }];
+        }
+        if (changed) [_layout save];
+    } else if ([kind isEqual:@"swing"] && fields.count) {
+        NSString *what=fields[0];
+        double speed=fields.count>1?[fields[1] doubleValue]:_swing.speed;
+        if (speed>0) _swing.speed=speed;
+        if ([what isEqual:@"off"]) { _swing.active=NO; return; }
+        if ([what isEqual:@"on"]) {
+            double elapsed=fields.count>2?[fields[2] doubleValue]:0;
+            if (!_swing.active) _swing.start=now-elapsed;
+            _swing.active=YES;
+        } else if ([what isEqual:@"hit"]) {
+            _swing.start=now; _swing.lastHit=now; _swing.active=YES;
+            [_swing glint];
+        }
+        [self runClock];
+    }
+}
+- (void)runClock {
+    if (_clock) return;
+    _clock=[CADisplayLink displayLinkWithTarget:self selector:@selector(clockTick:)];
+    [_clock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)clockTick:(CADisplayLink *)link {
+    CFTimeInterval now=CACurrentMediaTime();
+    BOOL busy=_swing.active;
+    for (AKDuoKey *button in [_left arrayByAddingObjectsFromArray:_right]) {
+        if (button.cooldownDuration<=0) continue;
+        if (now>=button.cooldownEnd) { [self cool:button remaining:0 duration:0 now:now]; continue; }
+        busy=YES; [button setNeedsDisplay];
+    }
+    [_swing tick];
+    if (!busy || self.hidden || !self.window) { [_clock invalidate]; _clock=nil; }
+}
+- (UIViewController *)presenter {
+    UIViewController *vc=self.window.rootViewController;
+    while (vc.presentedViewController) vc=vc.presentedViewController;
+    return vc;
+}
+- (void)setEditing:(BOOL)editing {
+    _editing=editing;
+    [self releaseInputs];
+    for (AKDuoKey *button in [_left arrayByAddingObjectsFromArray:_right]) { button.editing=editing; [button setNeedsDisplay]; }
+    // Only spells can be changed; the rest step aside until Done.
+    for (AKDuoKey *key in @[_target,_jump,_interact,_zoomIn,_zoomOut]) key.hidden=editing;
+    _swing.hidden=editing;
+    for (AKDuoKey *key in _utility) key.hidden=editing;
+    _modes.hidden=editing; _picker.hidden=YES; _editOpen.hidden=YES;
+    _editNote.hidden=_editDone.hidden=!editing;
+    if (!editing) [_host becomeFirstResponder];
+}
+- (void)startEditing { [self setEditing:YES]; }
+- (void)stopEditing { [self setEditing:NO]; }
+- (void)held:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state==UIGestureRecognizerStateBegan && !_editing) {
+        [_haptics buttonPressed];
+        [self setEditing:YES];
+    }
+}
+- (void)editSlot:(AKDuoKey *)button {
+    __weak AKDuoSurface *weakSelf=self;
+    __weak AKDuoKey *weakButton=button;
+    AKDuoSlotEditor *editor=[[AKDuoSlotEditor alloc] initWithLayout:_layout slot:button.slot icon:button.icon changed:^{
+        AKDuoSurface *surface=weakSelf; AKDuoKey *b=weakButton;
+        if (!surface || !b) return;
+        [surface refreshButton:b];
+    }];
+    editor.modalPresentationStyle=UIModalPresentationFormSheet;
+    editor.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    [self.presenter presentViewController:editor animated:YES completion:nil];
+}
+- (void)refreshButton:(AKDuoKey *)button {
+    AKDuoSlot *slot=button.slot;
+    button.key=slot.key;
+    button.caption=AKDuoKeyLabel(slot.key);
+    button.silver=AKDuoKeyHasModifier(slot.key);
+    button.accessibilityLabel=slot.name?:button.caption;
+    button.icon=[_layout iconForSlot:slot];
+    button.cooldownEnd=0; button.cooldownDuration=0;
+    [button setNeedsDisplay];
+    if ([slot.art isEqual:@"game"] && slot.action) {
+        __weak AKDuoKey *weakButton=button;
+        [_layout fetchIconForAction:slot.action completion:^(UIImage *icon, NSString *name) {
+            AKDuoKey *b=weakButton;
+            if (b && icon && [b.slot.art isEqual:@"game"]) { b.icon=icon; [b setNeedsDisplay]; }
+        }];
+    }
 }
 - (AKDuoStick *)stick:(BOOL)vertical {
     AKDuoStick *stick=[AKDuoStick new];
@@ -350,18 +662,16 @@ static void Crest(CGPoint center, CGFloat scale) {
     [_deck addSubview:stick];
     return stick;
 }
-- (NSArray *)arc:(NSArray<NSString *> *)keys {
+- (NSArray *)arc:(NSArray<AKDuoSlot *> *)slots {
     NSMutableArray *result=[NSMutableArray new];
-    for (NSString *key in keys) {
-        NSString *label=[key stringByReplacingOccurrencesOfString:@"S" withString:@"⇧"];
-        AKDuoKey *button=[self button:key title:label symbol:nil];
-        button.combat=YES; button.spell=YES; button.silver=[key hasPrefix:@"S"];
-        NSDictionary *names=@{@"Q":@"Hammer of Justice", @"E":@"Repentance", @"R":@"Consecration",
-            @"F":@"Blessing of Freedom", @"1":@"Seal of the Crusader", @"2":@"Seal of Righteousness",
-            @"3":@"Seal of Command", @"4":@"Holy Strike", @"5":@"Judgement", @"S1":@"Flash of Light",
-            @"S2":@"Holy Light", @"S3":@"Purify", @"S4":@"Exorcism", @"S5":@"Turn Undead"};
-        button.accessibilityLabel=names[key]?:label;
-        button.icon=[UIImage imageWithContentsOfFile:[_folder stringByAppendingPathComponent:[key stringByAppendingString:@".jpg"]]];
+    for (AKDuoSlot *slot in slots) {
+        AKDuoKey *button=[self button:slot.slot title:AKDuoKeyLabel(slot.key) symbol:nil];
+        button.accessibilityIdentifier=[@"duo." stringByAppendingString:slot.slot];
+        button.combat=YES; button.spell=YES; button.slot=slot;
+        UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)];
+        hold.minimumPressDuration=.8;
+        [button addGestureRecognizer:hold];
+        [self refreshButton:button];
         [result addObject:button];
     }
     return result;
@@ -388,6 +698,8 @@ static void Crest(CGPoint center, CGFloat scale) {
     [_deck addSubview:_picker];
     _haptics=[AKTouchHaptics new]; _haptics.enabled=YES;
     _walk=[self stick:YES]; _turn=[self stick:NO];
+    _swing=[AKDuoSwing new];
+    [_deck addSubview:_swing];
     _target=[self button:@"target" title:@"Target" symbol:@"scope"];
     _jump=[self button:@"jump" title:@"Jump" symbol:@"arrow.up"];
     _interact=[self button:@"interact" title:@"Interact" symbol:@"hand.tap.fill"];
@@ -412,12 +724,43 @@ static void Crest(CGPoint center, CGFloat scale) {
                [self button:@"bags" title:@"Bags" symbol:@"bag.fill"],
                trades,[self button:@"map" title:@"Map" symbol:@"map.fill"],
                [self button:@"keyboard" title:@"Keyboard" symbol:@"keyboard"]];
-    _left=[self arc:@[@"F",@"R",@"S5",@"S4",@"S3",@"S2",@"S1"]];
-    _right=[self arc:@[@"E",@"Q",@"5",@"4",@"3",@"2",@"1"]];
+    _left=[self arc:_layout.left];
+    _right=[self arc:_layout.right];
+    _editOpen=[UIButton buttonWithType:UIButtonTypeSystem];
+    _editOpen.accessibilityIdentifier=@"duo.customize";
+    _editOpen.accessibilityLabel=@"Customize buttons";
+    _editOpen.tintColor=Ink(0xffdfa3);
+    [_editOpen setImage:[UIImage systemImageNamed:@"pencil.circle"] forState:UIControlStateNormal];
+    [_editOpen addTarget:self action:@selector(startEditing) forControlEvents:UIControlEventTouchUpInside];
+    _editOpen.hidden=YES;
+    [_deck addSubview:_editOpen];
+    _editNote=[UILabel new];
+    _editNote.text=@"Tap a spell to change its key or picture";
+    _editNote.numberOfLines=2;
+    _editNote.adjustsFontSizeToFitWidth=YES;
+    _editNote.minimumScaleFactor=.8;
+    _editNote.textColor=Ink(0xe1e4eb);
+    _editNote.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    _editNote.hidden=YES;
+    [_deck addSubview:_editNote];
+    _editDone=[UIButton buttonWithType:UIButtonTypeSystem];
+    _editDone.accessibilityIdentifier=@"duo.editDone";
+    UIButtonConfiguration *done=[UIButtonConfiguration filledButtonConfiguration];
+    done.title=@"Done"; done.baseBackgroundColor=Ink(0xffdfa3); done.baseForegroundColor=Ink(0x0b1a2a);
+    done.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
+    _editDone.configuration=done;
+    [_editDone addTarget:self action:@selector(stopEditing) forControlEvents:UIControlEventTouchUpInside];
+    _editDone.hidden=YES;
+    [_deck addSubview:_editDone];
 }
 - (instancetype)initWithHost:(UIView<AKDuoInput> *)host folder:(NSString *)folder {
     if ((self=[super initWithFrame:host.frame])) {
         _host=host; _folder=[folder copy];
+        _layout=[[AKDuoLayout alloc] initWithFolder:_folder];
+        _baseCooldown=[NSMutableDictionary new];
+        _linkMode=@"exact";
+        AKDuoLinkInstall();
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(linked:) name:AKDuoLinkNotification object:nil];
         self.backgroundColor=UIColor.blackColor;
         [self addSubview:host];
         NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
@@ -479,6 +822,7 @@ static void Crest(CGPoint center, CGFloat scale) {
     _modes.hidden=YES;
     _picker.selectedSegmentIndex=UISegmentedControlNoSegment;
     _picker.hidden=NO;
+    _editOpen.hidden=_mode!=0;
 }
 - (void)picked:(UISegmentedControl *)picker { [self selectMode:picker.selectedSegmentIndex]; }
 - (void)openFishing { [self selectMode:1]; }
@@ -516,8 +860,10 @@ static void Crest(CGPoint center, CGFloat scale) {
     _coverButton.hidden=!_cover || _mode;
     _deck.hidden=!_folded || _mode;
     _picker.hidden=YES;
-    _modes.hidden=NO;
-    for (AKDuoKey *key in _utility) key.hidden=NO;
+    _editOpen.hidden=YES;
+    if (_editing && _mode) [self setEditing:NO];
+    _modes.hidden=_editing;
+    for (AKDuoKey *key in _utility) key.hidden=_editing;
     _companion.frame=(_cover || _expanded)?self.bounds:_deck.frame;
     [_companion showMode:_mode cover:_cover expanded:_expanded];
     if (!_mode) [_host becomeFirstResponder];
@@ -563,6 +909,10 @@ static void Crest(CGPoint center, CGFloat scale) {
     _deck.frame=frame; _deck.unit=unit; _deck.header=header; _deck.axisY=axis;
     [_deck setNeedsDisplay];
     _picker.frame=CGRectMake(mid-240,(header-44)/2,480,44);
+    _editOpen.frame=CGRectMake(mid+248,(header-44)/2,44,44);
+    _editDone.frame=CGRectMake(frame.size.width-MAX(safe.right,16)-96,(header-40)/2,88,40);
+    CGFloat noteX=MAX(safe.left,16)+8;
+    _editNote.frame=CGRectMake(noteX,0,MAX(80,mid-84-noteX),header);
     _modes.frame=CGRectMake(mid-60,0,120,header+6);
     [self refreshPanels];
     CGFloat step=MIN(82,(w/2-64)/3);
@@ -589,5 +939,7 @@ static void Crest(CGPoint center, CGFloat scale) {
     _zoomIn.frame=CGRectMake(mid-use/2,axis-98*unit-use/2,use,use);
     _zoomOut.frame=CGRectMake(mid-use/2,axis+98*unit-use/2,use,use);
     _interact.frame=CGRectMake(mid-use/2,axis-use/2,use,use);
+    CGFloat ring=use+16*unit;
+    _swing.frame=CGRectMake(mid-ring/2,axis-ring/2,ring,ring);
 }
 @end

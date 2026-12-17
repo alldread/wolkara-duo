@@ -431,7 +431,40 @@ NSEventModifierFlags AKModifiersReconciled(NSEventModifierFlags held, NSEventMod
 - (void)duoLookBy:(CGPoint)delta {
     if (_pressedRight) [self touchMoveBy:delta];
 }
+// A binding like "SHIFT-1", "CTRL-Q", "ALT-E", "G" or "F5", as one press.
+- (void)duoBinding:(NSString *)binding {
+    NSEventModifierFlags mods=0;
+    NSString *base=binding;
+    for (BOOL more=YES; more;) {
+        more=NO;
+        NSDictionary *prefixes=@{@"SHIFT-":@(NSEventModifierFlagShift),@"CTRL-":@(NSEventModifierFlagControl),@"ALT-":@(NSEventModifierFlagOption)};
+        for (NSString *prefix in prefixes) if ([base hasPrefix:prefix] && base.length>prefix.length) {
+            mods|=[prefixes[prefix] unsignedIntegerValue]; base=[base substringFromIndex:prefix.length]; more=YES;
+        }
+    }
+    NSDictionary *function=@{@"F1":@122,@"F2":@120,@"F3":@99,@"F4":@118,@"F5":@96,@"F6":@97,@"F7":@98,@"F8":@100,
+                             @"F9":@101,@"F10":@109,@"F11":@103,@"F12":@111};
+    if (function[base]) {
+        unichar ch=0xf703+(unichar)[base substringFromIndex:1].integerValue; // NSF1FunctionKey is 0xf704
+        NSString *characters=[NSString stringWithCharacters:&ch length:1];
+        [self postTextKey:[function[base] unsignedShortValue] characters:characters unmodified:characters modifiers:mods];
+        return;
+    }
+    NSString *lower=base.lowercaseString;
+    if (lower.length!=1) return;
+    __block unsigned short code=0; __block BOOL found=NO;
+    AKEnumerateTextKeys(lower,^(NSString *c, NSString *u, unsigned short k, NSUInteger m) { if (!found) { code=k; found=YES; } });
+    if (!found) return;
+    NSString *characters=lower;
+    if (mods&NSEventModifierFlagShift) {
+        NSString *plain=@"1234567890-=[];',./`\\", *shifted=@"!@#$%^&*()_+{}:\"<>?~|";
+        NSRange at=[plain rangeOfString:lower];
+        characters=at.location!=NSNotFound?[shifted substringWithRange:at]:lower.uppercaseString;
+    }
+    [self postTextKey:code characters:characters unmodified:lower modifiers:mods];
+}
 - (void)duoAction:(NSString *)action {
+    if ([action hasPrefix:@"key:"]) { [self duoBinding:[action substringFromIndex:4]]; return; }
     if ([action isEqual:@"keyboard"]) {
         if ([self.superview isKindOfClass:AKDuoSurface.class]) [(AKDuoSurface *)self.superview releaseInputs];
         _touchControls.hidden=NO;
