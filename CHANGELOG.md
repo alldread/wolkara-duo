@@ -2,6 +2,14 @@
 
 What changed, newest first. Written each night from the day's work.
 
+## 2026-12-17
+- The Duo controller now shows cooldowns on each button, with a clock sweep and a countdown timer.
+- The Interact button now has a swing ring that follows your auto attack rhythm.
+- You can change the key for any spell button, including Shift, Ctrl or Alt combinations.
+- You can give any spell button a new picture, taken from the game, a photo or a Wowhead link.
+- The controller now knows what each key casts, because the PaladinDuo addon passes that along.
+- When the game hides cooldowns from addons, the addon now times them itself from the confirmed cast or the key press.
+
 ## 2026-12-16
 - Added an iPhone Duo thumb controller. When the phone folds sideways, the game fills the top half and the bottom half turns into a controller with two curved spell arcs, two sticks, and Combat, Fishing and Auctions modes.
 - Added an optional Bobber panel and a companion addon that links the controller to your PaladinDuo session.
