@@ -59,11 +59,17 @@ int main(void) { @autoreleasepool {
     retry=[[TKLocalServiceRetry alloc] initWithTimeout:1 interval:0.03 attempt:^(TKLocalServiceReply reply) {
         attempts++; reply(TKLocalServiceUnavailable,@"offline");
     }];
-    [retry startWithWaiting:^{waiting++;} completion:^(BOOL ready,NSString *report) {
+    // Queue cancellation for the next main queue turn. Pumping the run
+    // loop first can run the scheduled retry before the test regains control.
+    __weak TKLocalServiceRetry *scheduled=retry;
+    [retry startWithWaiting:^{
+        waiting++;
+        dispatch_async(dispatch_get_main_queue(),^{ [scheduled cancel]; });
+    } completion:^(BOOL ready,NSString *report) {
         (void)report; assert(!ready); completed++;
     }];
-    pumpUntil(^BOOL{return waiting>0;}); [retry cancel]; settle();
-    assert(attempts==1 && completed==1);
+    pumpUntil(^BOOL{return completed>0;}); settle();
+    assert(attempts==1 && waiting==1 && completed==1);
     assert(![[TKLocalServiceRetry alloc] initWithTimeout:0 interval:1 attempt:^(TKLocalServiceReply r){(void)r;}]);
     puts("PASS: local service recovery, sequential retries, terminal proof failure, deadlines, cancellation and stale callbacks");
 } }

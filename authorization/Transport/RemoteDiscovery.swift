@@ -103,6 +103,9 @@ final class RemoteDiscovery {
                     frames += 1; guard frames <= 4096 else { throw PairingError.oversized }
                     let f = frame; frame = Data(); frameLength = nil
                     result += try handle(f)
+                    // Match TunnelDiscoveryClient, which stops reading here.
+                    // Later service updates may share this TCP read.
+                    if state == .complete { break }
                 }
             }
             return result
@@ -172,16 +175,19 @@ final class RemoteDiscovery {
             }
             // Both channels have separate assemblers; interleaved partial XPC
             // messages must never become one message or steal each other's data.
-            let messages = try stream == 1 ? root.consume(data) : reply.consume(data)
-            for message in messages {
-                if let value = message.value {
-                    guard let dictionary = value.dictionary else { throw PairingError.malformed }
-                    if dictionary.isEmpty { continue }
-                    guard state == .discovering, pending.isEmpty,
-                          !root.hasPartialMessage, !reply.hasPartialMessage else { throw PairingError.invalidState }
-                    let catalog = try RemoteServiceCatalog(value,expectedDeviceIdentifier:expectedIdentifier)
-                    state = .complete; result.append(.catalog(catalog))
-                }
+            // The initial empty dictionary and nil acknowledgements may
+            // precede the catalog. Stop on the first substantive message,
+            // even if a notification starts in the same DATA payload.
+            func isResponse(_ message: RemoteXPCMessage) -> Bool {
+                guard let value = message.value else { return false }
+                return value.dictionary?.isEmpty != true
+            }
+            let messages = try stream == 1 ? root.consume(data,stopAfter:isResponse) : reply.consume(data,stopAfter:isResponse)
+            if let message = messages.last, isResponse(message), let value = message.value {
+                guard state == .discovering, pending.isEmpty else { throw PairingError.invalidState }
+                guard value.dictionary != nil else { throw PairingError.malformed }
+                let catalog = try RemoteServiceCatalog(value,expectedDeviceIdentifier:expectedIdentifier)
+                state = .complete; result.append(.catalog(catalog))
             }
             if count > 0 {
                 result.append(.send(Self.frame(type:8,payload:Self.be(UInt32(count)))))

@@ -193,6 +193,30 @@ def main():
             assert sum(int.from_bytes(x[3],'big') for x in updates if x[0] == 8 and x[2] == stream) == total
         assert not p.command(finish=True).get('error')
 
+    # Stop at the first verified catalog regardless of TCP or DATA boundaries.
+    # A following service notification can share its frame or its socket read.
+    first = wrap(catalog(), message=1)
+    update = wrap({'MessageType':'ServiceUpdate'}, message=2)
+    for wire in (
+        h2(0, first, 1) + h2(0, update, 3),
+        h2(0, first + update, 1),
+        h2(0, first + update[:11], 1),
+        h2(0, wrap({}, flags=1)[:11], 3) + h2(0, first, 1),
+        h2(0, first, 3) + h2(0, wrap(catalog(port='54321')), 3),
+    ):
+        with Peer() as p:
+            p.settings()
+            result = p.send(wire)
+            assert result['state'] == 'complete', result
+            catalogs = [e['catalog'] for e in result['events'] if 'catalog' in e]
+            assert len(catalogs) == 1
+            assert catalogs[0]['com.apple.debugserver.DVTSecureSocketProxy']['port'] == 12345
+            assert not p.command(finish=True).get('error')
+    # Never search past a rejected first response for a different identity.
+    failure(h2(0, wrap(catalog('wrong-device')) + first, 1))
+    failure(h2(0, update, 1) + h2(0, first, 1))
+    failure(h2(3, BE(1), 1) + h2(0, first, 1))
+
     # Initial zero stream window defers the modern handshake and resumes exactly.
     with Peer() as p:
         p.begin()

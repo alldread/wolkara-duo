@@ -977,6 +977,7 @@ static BOOL PreparedFromOutside(void) { return hd_may_run_unsigned_code() || ng_
     if([arguments containsObject:@"--local-tunnel-probe"]) {
         self.status.text=@"Verifying the encrypted local developer tunnel…";
         [self.localAuthorization startAndVerifyTunnel:^(NSString *result) {
+            [self.localAuthorization stopLocalRoute];
             self.status.text=result;
             [result writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/local-tunnel-probe.txt"]
                 atomically:YES encoding:NSUTF8StringEncoding error:NULL];

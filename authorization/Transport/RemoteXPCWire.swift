@@ -156,8 +156,9 @@ enum RemoteXPCWire {
 struct RemoteXPCStream {
     private var bytes = Data(), length: Int?
     private var failed = false
-    var hasPartialMessage: Bool { !bytes.isEmpty }
-    mutating func consume(_ input: Data) throws -> [RemoteXPCMessage] {
+    // A one-shot reader may discard the remainder of the input after a
+    // complete message. Other readers decode every message as usual.
+    mutating func consume(_ input: Data, stopAfter: (RemoteXPCMessage) -> Bool = { _ in false }) throws -> [RemoteXPCMessage] {
         guard !failed else { throw PairingError.invalidState }
         do {
             guard input.count <= 65_536 else { throw PairingError.oversized }
@@ -169,7 +170,10 @@ struct RemoteXPCStream {
                     guard n <= UInt64(RemoteXPCWire.maximumPayload) else { throw PairingError.oversized }; length = Int(n)+24
                 }
                 if bytes.count == length {
-                    result.append(try RemoteXPCWire.decode(bytes)); bytes = Data(); length = nil
+                    let message = try RemoteXPCWire.decode(bytes)
+                    bytes = Data(); length = nil
+                    result.append(message)
+                    if stopAfter(message) { break }
                 }
             }
             return result

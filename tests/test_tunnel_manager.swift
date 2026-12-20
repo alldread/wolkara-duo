@@ -98,8 +98,10 @@ private final class Link: TunnelPacketConnection {
         // without sleeping 31 seconds to exercise a SYN timeout.
         try queue.sync {
             let link = try Link(queue:queue)
-            var clock: Double = 0
-            let manager = TunnelConnectionManager(link:link,queue:queue,clock:{clock})
+            // Advance one deadline per timer tick. Independent asyncAfter
+            // callbacks can coalesce and skip a retransmission deadline.
+            var times = [0.0,1,3,7,15,23,31].makeIterator()
+            let manager = TunnelConnectionManager(link:link,queue:queue,clock:{ times.next() ?? 31 })
             var failures = 0
             manager.start(onReady:{ _ in },onClosed:{ _ in check(failures == 1,"exactly one timed-out stream"); done.signal() })
             _ = try manager.open(port:58783) { _,event in
@@ -107,9 +109,6 @@ private final class Link: TunnelPacketConnection {
                     check(error as? TunnelTCP.Failure == .timeout,"timer produces TCP timeout")
                     failures += 1; manager.cancel()
                 }
-            }
-            for (index,t) in [1.0,3,7,15,23,31].enumerated() {
-                queue.asyncAfter(deadline:.now()+Double(index+1)*0.15) { clock = t }
             }
         }
         check(done.wait(timeout:.now()+3) == .success,"automatic timer drives TCP")
