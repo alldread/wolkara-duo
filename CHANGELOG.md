@@ -3,11 +3,10 @@
 What changed, newest first. Written each night from the day's work.
 
 ## 2026-12-19
-- Fixed a startup problem where the app could fail to connect to the Duo device if the device sent a status update at the same moment as its first set of information. The app now accepts the first valid reply and carries on.
-- Kept the safety checks that confirm the device is the right one before connecting.
-- The app now releases its temporary local network connection once the connection test finishes.
-- Made the connection retry and timeout checks more reliable.
-- Tested on an iPhone with a Duo over WiFi, where it worked. Starting up fully over cellular still needs to be checked.
+- Fixed a startup failure when the iPhone sends a service update along with its first service list. Wolkara now verifies the device and uses that first list.
+- The connection test now releases its temporary VPN when it finishes.
+- Made the retry and timeout tests more reliable.
+- The connection test passed on an iPhone Duo over WiFi. A full launch on cellular data alone still needs verification.
 
 ## 2026-12-17
 - The Duo controller now shows cooldowns on each button, with a clock sweep and a countdown timer.
