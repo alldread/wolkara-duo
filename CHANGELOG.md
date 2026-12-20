@@ -3,8 +3,6 @@
 What changed, newest first. Written each night from the day's work.
 
 ## 2026-12-19
-- Made the test that checks the iPhone's connection to Duo clearer, so it is easier to tell what it is actually checking.
-- Clarified how cellular coverage works, so it is plainer when the app will and will not connect over a mobile network.
 - Fixed a startup failure when the iPhone sends a service update along with its first service list. Wolkara now verifies the device and uses that first list.
 - The connection test now releases its temporary VPN when it finishes.
 - Made the retry and timeout tests more reliable.
